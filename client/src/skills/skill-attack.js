@@ -123,6 +123,7 @@ function impactSlot() {
       critical: false,
       knockbackChance: 0,
       roll: 0,
+      allowKnockback: true,
     },
   };
 }
@@ -169,6 +170,7 @@ export class SkillAttack {
       critical: false,
       knockbackChance: 0,
       roll: 0,
+      allowKnockback: true,
     };
     this.stats = createCharacterStats();
     this.damage = new SkillDamage(field.damageGenerator, field.hooks);
@@ -737,6 +739,7 @@ export class SkillAttack {
     shot.onHit = record.spec ? this.onHit : this.field.hooks.onSkillHit;
     shot.hit.skillId = record.skill.id;
     shot.hit.knockbackChance = 0;
+    shot.hit.allowKnockback = false; // 技能 projectile 也不触发 mob knockback
     // Tie optional client telemetry to this exact attack.
     shot.hit.reportId = shot.feedbackId ?? shot.inputSeq ?? null;
     shot.projectileId = this.use.projectileId;

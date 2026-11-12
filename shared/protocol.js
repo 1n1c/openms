@@ -721,6 +721,7 @@ export const domainEventSchema = union("kind", {
       skillId: nullable(template),
       source: point,
       destination: point,
+      impact: optional(point),
       rank: nullable(number(1, 32767)),
       facing,
       durationMs: u32,

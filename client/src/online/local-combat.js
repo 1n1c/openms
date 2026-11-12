@@ -164,15 +164,16 @@ export class LocalCombat {
     const spec = localAttackSpec(this.owner, skillId, this.sequence++);
     const action = spec && this.owner.scene.actor.actions.get(spec.action);
     if (!action) return null;
+    const duration =
+      spec.speed === null
+        ? action.duration
+        : weaponActionDuration(action, spec.speed);
     const record = {
       ...spec,
       identity,
       skillId,
       started: now,
-      duration:
-        spec.speed === null
-          ? action.duration
-          : weaponActionDuration(action, spec.speed),
+      duration,
       confirmed: false,
       rejected: false,
       soundPlayed: false,

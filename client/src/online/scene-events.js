@@ -101,22 +101,58 @@ export class SceneEvents {
     if (this.projectileCount >= MAX_PROJECTILE_EVENTS) {
       throw new Error("Online projectile event residency limit");
     }
+    const now = performance.now();
     // Reconcile local hit prediction with authoritative server targetId.
-    // Critical when two monsters overlap — client previewTarget() may pick a
-    // different mob than server projectileTarget(), causing "fake hit effect
-    // on wrong mob that doesn't take damage".
     if (event.actorId === this.owner.selfId) {
       const record = this.owner.localCombat?.match(event);
-      record && this.owner.localCombat?.hits?.overrideProjectileTarget(record, event.targetId);
+      if (!record) {
+        console.warn(
+          `[PROJ-MISS] fbId=${event.feedbackId} iSeq=${event.inputSeq} ` +
+          `records=[${[...(this.owner.localCombat?.records?.keys() ?? [])]}]`
+        );
+      }
+      if (record) {
+        const sinceBegin = now - record.started;
+        const expectedAtRelease = record.started + record.release;
+        const drift = now - expectedAtRelease;
+        console.log(
+          `[CLT-PROJ] ident=${record.identity} ` +
+          `sinceBegin=${sinceBegin.toFixed(0)}ms ` +
+          `expectedAtRelease=${expectedAtRelease.toFixed(0)}ms ` +
+          `DRIFT=${drift.toFixed(0)}ms ` +
+          `cycleEnd=${(record.started+record.duration).toFixed(0)}ms`
+        );
+        const hits = this.owner.localCombat?.hits;
+        hits?.overrideProjectileTarget(record, event.targetId);
+        record.projectileDestination = event.destination;
+        // ====== 用 server 精确的 durationMs ======
+        // server tick = 10ms，stepProjectiles 在 age >= duration 时 damageTarget
+        // impact event 比 projectile event 晚 ≈ duration + 0~10ms
+        // client arrow 消失 = projectile 到达 + duration（渲染用同一个 durationMs）
+        // hitTimer 设为 durationMs - 16（arrow 消失前 1 帧）
+        // damage number 在 impact event 到达时显示 ≈ arrow 消失 + 10ms
+        // → hitTimer 比 damage 早 26ms ≈ 1.6 帧，正常
+        const arrowHitDelay = Math.max(0, event.durationMs - 16);
+        record.hitTimer = hits.schedule(
+          record,
+          arrowHitDelay,
+          () => hits.presentResolved(record),
+        );
+      }
     }
     if (!this.owner.localCombat?.projectiles.ammunitionEcho(event)) {
+      // 飞行终点: impact 优先，但 impact 可能因 shot.impactX 残留为 (0,0)，
+      // 此时回退到 destination（shot.endX/Y）
+      const impact = event.impact;
+      const flightEnd =
+        impact && (impact.x !== 0 || impact.y !== 0) ? impact : event.destination;
       this.combat.onProjectile({
         projectileId: event.templateId,
         facing: event.facing,
         x: event.source.x,
         y: event.source.y,
-        endX: event.destination.x,
-        endY: event.destination.y,
+        endX: flightEnd.x,
+        endY: flightEnd.y,
         duration: event.durationMs,
         target: null,
       });
@@ -138,9 +174,12 @@ export class SceneEvents {
     this.projectileCount--;
     if (!action.size) this.projectiles.delete(event.actionId);
     if (hit.outcome === "hit") {
+      // impact point = ray与mob body的实际交点（server已预计算）
+      // fallback到destination（body中心），兼容旧版本没发impact字段的情况
+      const position = projectile.event.impact ?? projectile.event.destination;
       this.combat.onProjectileImpact(
         projectile.event.templateId,
-        projectile.event.destination,
+        position,
         projectile.event.facing,
       );
     }
@@ -196,7 +235,6 @@ export class SceneEvents {
           });
         } else {
           this.combat.onMobHit(target, event.damage, event.critical);
-          // Skip server-driven hit effect when LocalHits already predicted it locally
           if (!consumed.hitEffectPlayed) this.spawnHitEffect(event);
         }
       }
@@ -215,7 +253,15 @@ export class SceneEvents {
     if (!weaponType) return;
     const group = weaponHitGroup(weaponType);
     if (!group) return;
-    const pos = event.position;
+    // 优先用 record.projectileDestination（服务器算的 body center），
+    // 否则回退到 event.position（mob 锚点/脚底）
+    let pos = null;
+    const combat = this.owner.localCombat;
+    if (combat) {
+      const record = combat.match(event);
+      if (record?.projectileDestination) pos = record.projectileDestination;
+    }
+    if (!pos) pos = event.position;
     if (!pos) return;
     // Shared dedupe: try the LocalHits Map first (local prediction path may
     // have already spawned at release frame). Fall back to our own Map if

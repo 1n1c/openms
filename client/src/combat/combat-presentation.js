@@ -271,7 +271,6 @@ export class CombatPresentation {
       throw new Error("Original ammunition projectile artwork unavailable");
     }
     slot.animation.setAction(action, "loop", true);
-    slot.animation.container.scale.x = shot.facing;
     slot.animation.container.visible = delay === 0;
     slot.animation.setPosition(shot.x, shot.y);
     slot.active = true;
@@ -287,6 +286,10 @@ export class CombatPresentation {
     slot.y = shot.y;
     slot.dx = shot.endX - shot.x;
     slot.dy = shot.endY - shot.y + spreadY;
+    // 只用 rotation 控制方向，去掉 scale flip 避免冲突
+    // 原版图片默认朝左，atan2 方向 +180° = 箭头朝飞行方向
+    const angle = Math.atan2(slot.dy, slot.dx) + Math.PI;
+    slot.animation.container.rotation = angle;
     this.scene.addWorldContainer(slot.animation.container, 500000);
   }
 
@@ -315,7 +318,7 @@ export class CombatPresentation {
     slot.hitAction = hitAction;
     slot.active = true;
     slot.delay = 0;
-    slot.animation.container.scale.x = facing;
+    slot.animation.container.scale.x = facing > 0 ? -1 : 1;
     slot.animation.container.visible = true;
     slot.animation.setPosition(position.x, position.y);
     this.activateProjectileImpact(slot);

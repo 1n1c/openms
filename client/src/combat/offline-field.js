@@ -35,6 +35,7 @@ import {
   weaponActionDuration,
   weaponActionAnimationMs,
   weaponActionRelease,
+  isRangedWeapon,
 } from "./weapon-usage.js";
 import {
   createMobs,
@@ -139,6 +140,7 @@ export class OfflineField {
       critical: false,
       knockbackChance: 0,
       roll: 0,
+      allowKnockback: true,
     };
     this.lastStatus = "offline-local-policy";
     this.lastDamage = 0;
@@ -197,7 +199,7 @@ export class OfflineField {
     this.lastKnockback = "none";
     this.lastKnockbackRoll = -1;
     this.lastLandingSequence = this.simulation.landing.sequence;
-    this.mobHit = { skillId: 0, knockbackChance: 0, roll: 0 };
+    this.mobHit = { skillId: 0, knockbackChance: 0, roll: 0, allowKnockback: true };
     this.localHit = {
       amount: 0,
       hpDamage: 0,
@@ -692,8 +694,9 @@ export class OfflineField {
     const shot = this.prepareProjectile(target, range);
     shot.damage = count ? this.damageLines[0] : 0;
     shot.hit.critical = count > 0 && !!this.damageCritical[0];
+    // 原始游戏中远程 projectile 攻击不触发 mob knockback
     this.hooks.onProjectile?.(shot);
-    shot.hit.knockbackChance = this.mobHit.knockbackChance;
+    shot.hit.allowKnockback = false;
   }
 
   /** Acquire a pooled ordinary shot and initialize its target-body flight. */
@@ -710,7 +713,8 @@ export class OfflineField {
     shot.active = true;
     shot.age = 0;
     shot.projectileId = this.weaponUse.projectileId;
-    shot.x = sim.x + sim.facing * 65;
+    // 原版弓发射点贴近角色手部（身体锚点前 30px）
+    shot.x = sim.x + sim.facing * 30;
     shot.y = sim.y - 28;
     shot.endX = target
       ? (target.body.left + target.body.right) / 2
@@ -723,9 +727,17 @@ export class OfflineField {
     );
     shot.target = target;
     shot.generation = target?.deaths ?? 0;
+    // Propagate attack identity so server-side projectile() can echo the same
+    // feedbackId/inputSeq the client used when storing records — match() uses
+    // these as the key to find the right LocalCombat record on arrival.
+    shot.feedbackId = this.feedbackId;
+    shot.inputSeq = this.feedbackInputSeq;
     return shot;
   }
 
+  /** 选 projectile 目标：原版 strip 扫描 + 80px Y 容差最小值保底。
+   *  strip 算法在高低差大时会跳过近端小 body mob（distance/4 容差太窄），
+   *  保底 80px 确保近端 mob 不被跳过。 */
   projectileTarget(range) {
     let target = null,
       nearest = Infinity;
@@ -744,16 +756,24 @@ export class OfflineField {
     return target;
   }
 
+  /** 原版 projectile 飞行：飞到 endX/Y 后 damageTarget(shot.target)。
+   *  发射时 projectileTarget 已选好目标（strip scan + 80px Y 容差保底），
+   *  prepareProjectile 算好 endX/Y = body center，
+   *  stepProjectiles 只负责沿直线飞行，飞到终点就 damageTarget。 */
   stepProjectiles(ms) {
     for (const shot of this.projectiles) {
       if (!shot.active) continue;
       shot.age += ms;
-      if (shot.age < shot.duration) continue;
-      shot.active = false;
-      if (shot.target?.alive && shot.target.deaths === shot.generation) {
-        this.damageTarget(shot.target, shot.damage, shot.hit, shot.facing);
+      if (shot.age >= shot.duration) {
+        shot.active = false;
+        if (
+          shot.target?.alive &&
+          shot.target.deaths === shot.generation
+        ) {
+          this.damageTarget(shot.target, shot.damage, shot.hit, shot.facing);
+        }
+        shot.target = null;
       }
-      shot.target = null;
     }
   }
 
@@ -766,9 +786,25 @@ export class OfflineField {
     );
     this.skillCombat.enhanceStats(this.impactStats);
     this.mobHit.skillId = this.attackSkill?.id ?? 0;
-    this.mobHit.knockbackChance = knockbackChance(
-      this.hooks.items[this.impactStats.weaponId]?.info.knockback ?? 0,
-    );
+    // 原始游戏 mob knockback 只对近战武器攻击生效。
+    // 远程武器 projectile 攻击始终不触发 mob knockback（已在 launchProjectile 中处理）。
+    // 远程武器 melee 攻击（贴脸挥弓）只有在有强力击退技能时才触发。
+    const isRanged = isRangedWeapon(this.combat.weaponType);
+    if (isRanged) {
+      const rank = this.hooks.skillLevel?.(21111001) ?? 0;
+      if (rank > 0) {
+        const info = this.hooks.skillInfo?.(21111001, rank);
+        this.mobHit.knockbackChance = Number(info?.prop ?? 0);
+        this.mobHit.allowKnockback = true;
+      } else {
+        this.mobHit.knockbackChance = 0;
+        this.mobHit.allowKnockback = false;
+      }
+    } else {
+      this.mobHit.allowKnockback = true;
+      // 近战武器：100% 触发击退，strong vs ordinary 由原始武器 info.knockback 决定
+      this.mobHit.knockbackChance = 100;
+    }
     // 00950921 generates every target before its separate per-line recoil pass.
     for (let index = 0; index < count; index++) {
       this.damageLines[index] = this.skillCombat.basicDamage(
@@ -1545,6 +1581,39 @@ function validatePlayerHit(hit) {
   }
 }
 
+/** Liang-Barsky ray-AABB intersection. Returns the t value where the ray
+ *  first enters the box (clamped to [0, 1]), or null if no intersection.
+ *  box = {left, right, top, bottom}; source→destination is the ray segment. */
+function segmentAabbT(source, destination, box) {
+  const dx = destination.x - source.x;
+  const dy = destination.y - source.y;
+  let tmin = 0, tmax = 1;
+  // X axis
+  if (Math.abs(dx) < 1e-10) {
+    if (source.x < box.left || source.x > box.right) return null;
+  } else {
+    let t1 = (box.left - source.x) / dx;
+    let t2 = (box.right - source.x) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  // Y axis
+  if (Math.abs(dy) < 1e-10) {
+    if (source.y < box.top || source.y > box.bottom) return null;
+  } else {
+    let t1 = (box.top - source.y) / dy;
+    let t2 = (box.bottom - source.y) / dy;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  // If source is inside the box, tmin might be negative — clamp to 0
+  return Math.max(0, Math.min(tmin, 1));
+}
+
 /** Each fixed-tick projectile owns its damage and on-hit state until arrival. */
 function createProjectile() {
   return {
@@ -1560,7 +1629,7 @@ function createProjectile() {
     target: null,
     generation: 0,
     damage: 0,
-    hit: { skillId: 0, knockbackChance: 0, roll: 0 },
+    hit: { skillId: 0, knockbackChance: 0, roll: 0, allowKnockback: true },
   };
 }
 

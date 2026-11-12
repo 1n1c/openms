@@ -56,6 +56,11 @@ export class LocalProjectiles {
     if (record.rejected || record.serverProjectile || !this.combat.scene) {
       return;
     }
+    // 只有带 bundle 的 skill projectile 才在本地创建 EntityAnimation 预览。
+    // 普通弓箭/弓弩走 server 事件创建唯一的 projectile slot——这样 trajectory
+    // 和 server 实时碰撞检测天然对齐，彻底避免 previewTarget vs server target
+    // 不一致导致的"两支箭"问题。
+    if (!lease) return;
     const preview = record.projectile;
     const origin = this.combat.scene.scene.presentation;
     const destination = previewDestination(
@@ -77,16 +82,7 @@ export class LocalProjectiles {
       1,
       Math.trunc(Math.hypot(shot.endX - shot.x, shot.endY - shot.y) * 1.5),
     );
-    if (lease) this.balls(record, lease, shot);
-    else if (
-      !this.combat.scene.events.combat.projectileAdmissionError(preview.count)
-    ) {
-      this.combat.scene.events.combat.onProjectile({
-        ...shot,
-        info: { bulletCount: preview.count },
-      });
-      record.previewCount = preview.count;
-    }
+    this.balls(record, lease, shot);
   }
   balls(record, lease, shot) {
     const count = record.projectile.count;
@@ -139,11 +135,16 @@ export class LocalProjectiles {
     if (event.actorId !== this.combat.scene?.selfId || !record?.projectile) {
       return false;
     }
+    // 服务器 projectile 事件到达后，释放所有本地预览 flights：
+    // 1. LocalProjectiles.flights 里的 EntityAnimation balls（有 bundle 的情况）
+    // 2. events.combat.onProjectile 创建的 projectile slot（无 bundle 的普通弓箭）
+    // 然后返回 false 让 scene-events 走服务器侧 arrow 创建路径。
+    for (const flight of [...this.flights]) {
+      if (flight.record === record) this.release(flight);
+    }
+    this.combat.scene?.events?.combat?.cancelProjectilePreview(record.identity);
     record.serverProjectile = true;
-    return (
-      record.previewCount > 0 &&
-      record.projectile.templateId === event.templateId
-    );
+    return false;
   }
   draw(ms) {
     for (const flight of this.flights) {

@@ -258,16 +258,16 @@ function playerHit(world, actor, hit) {
 }
 
 function projectile(world, actor, shot) {
+  const fid = shot.feedbackId === undefined
+    ? (actor.skillField.feedbackId ?? null)
+    : shot.feedbackId;
+  const iSeq = shot.inputSeq === undefined
+    ? (actor.skillField.feedbackInputSeq ?? null)
+    : shot.inputSeq;
   emitCombat(world, actor, {
     kind: "projectile",
-    feedbackId:
-      shot.feedbackId === undefined
-        ? (actor.skillField.feedbackId ?? null)
-        : shot.feedbackId,
-    inputSeq:
-      shot.inputSeq === undefined
-        ? (actor.skillField.feedbackInputSeq ?? null)
-        : shot.inputSeq,
+    feedbackId: fid,
+    inputSeq: iSeq,
     actorId: actor.id,
     actionId: actor.skillField.actionId ?? actor.id,
     skillId: shot.skill?.id ?? null,
@@ -279,6 +279,10 @@ function projectile(world, actor, shot) {
     destination: { x: shot.endX, y: shot.endY },
     durationMs: shot.duration,
     facing: shot.facing,
+    impact:
+      shot.impactX !== undefined
+        ? { x: shot.impactX, y: shot.impactY }
+        : { x: shot.endX, y: shot.endY },
   });
 }
 

@@ -171,7 +171,7 @@ export function projectileRange(type, job, hooks) {
   );
 }
 
-/**006789ed,00953fca/00955e6b:20px search strips widen by distance/4.
+/**006789ed,00953fca/00955e6b:20px search strips widen by distance/4 with 80px minimum.
  * Return the first intersecting strip distance; field order breaks ties offline. */
 export function projectileTargetDistance(body, origin, range, start = 0) {
   const near = origin.facing > 0 ? body.left - origin.x : origin.x - body.right;
@@ -183,7 +183,10 @@ export function projectileTargetDistance(body, origin, range, start = 0) {
     distance < range && distance < far;
     distance += 20
   ) {
-    const height = Math.trunc(distance / 4);
+    // 原版是 distance/4，对近端 mob 容差太窄（d=85→h=21px），
+    // 高低差大时 body.top 会超出容差范围被跳过。
+    // 保底 80px 容差，覆盖高位/低位差 ≤ 130px 的场景。
+    const height = Math.max(Math.trunc(distance / 4), 80);
     if (
       body.top < origin.y - 28 + height &&
       body.bottom > origin.y - 28 - height

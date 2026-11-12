@@ -32,7 +32,7 @@ export function incomingElementCode(element) {
 export class SkillDefenses {
   constructor(field) {
     this.field = field;
-    this.hit = { skillId: 0, knockbackChance: 0, roll: 0 };
+    this.hit = { skillId: 0, knockbackChance: 0, roll: 0, allowKnockback: true };
     this.statusEffect = { duration: 0, source: 0 };
     this.pendingTarget = null;
     this.pendingAmount = 0;

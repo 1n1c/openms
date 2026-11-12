@@ -81,12 +81,18 @@ export class LocalHits {
     if (!ray && !rectangle) return;
     record.hitScheduled = true;
     record.hits = this;
+    record.beginAt = performance.now();
     record.hitRectangle = rectangle ?? null;
     record.hitRay = ray;
     this.resolve(record);
-    record.hitTimer = this.schedule(record, record.release, () =>
-      this.presentResolved(record),
-    );
+    // projectile 攻击（ray=true）不在 begin() 调度 hitTimer，
+    // 等 projectile event 到达后用精确的 durationMs schedule（scene-events.projectile 里）
+    // 否则 release ≈ 200ms 会在 projectile event 到达前就触发（race condition）
+    if (!ray) {
+      record.hitTimer = this.schedule(record, record.release, () =>
+        this.presentResolved(record),
+      );
+    }
   }
 
   /** When the server sends the authoritative projectile targetId, reconcile any local
@@ -235,6 +241,11 @@ export class LocalHits {
   presentResolved(record) {
     if (record.rejected) return;
     const origin = this.stage?.presentation;
+    // Projectile attacks: hitTimer is already scheduled at durationMs - 16
+    // (by scene-events.projectile), which means this callback fires when the
+    // arrow is 1 frame from hitting the mob — do NOT add a second flightMs
+    // delay here, that was only needed when hitTimer fired at release (~200ms).
+    const skipFlightDelay = record.hitRay && record.hitTimer;
     let index = 0;
     for (const entry of record.resolved ?? []) {
       // Capture index so the closure reads the LATEST view from record.resolved
@@ -243,11 +254,13 @@ export class LocalHits {
       // mob (common with overlapping monsters and fast connections), and the
       // scheduled present() must reflect that swap.
       const entryIndex = index;
-      const delay = record.hitRay
-        ? origin
-          ? flightMs(origin, entry.view, record.projectile)
-          : 0
-        : 0;
+      const delay = skipFlightDelay
+        ? 0
+        : record.hitRay
+          ? origin
+            ? flightMs(origin, entry.view, record.projectile)
+            : 0
+          : 0;
       for (let line = 0; line < entry.rolls.length; line++) {
         this.remember(entry.view, entry.rolls[line].amount, delay, {
           record,
@@ -424,7 +437,9 @@ export class LocalHits {
 
   /** Spawn hit.img spark effect locally at the release frame — same timing as react/recoil.
    *  melee basic attacks only; ranged/magic have their own Skill.wz visuals.
-   *  De-duped against server-driven spawn via tryMarkHitEffectSpawned (shared Map). */
+   *  De-duped against server-driven spawn via tryMarkHitEffectSpawned (shared Map).
+   *  Projectile attacks use ray-body intersection for the spawn position, matching
+   *  where the arrow actually hits the monster rather than centering on the body. */
   playHitEffect(view, record) {
     const targetId = view.entity.id;
     // Mark all pending entries from this record for this targetId.
@@ -434,7 +449,7 @@ export class LocalHits {
         if (entry.record === record) entry.hitEffectPlayed = true;
       }
     }
-    // Only basic melee attacks spawn hit.img sparks
+    // Only basic melee/ranged attacks spawn hit.img sparks
     if (record.skillId) return;
     const weaponType = this.avatarCombat()?.weaponType;
     if (!weaponType) return;
@@ -446,7 +461,23 @@ export class LocalHits {
     const combatPresentation = this.combat.scene?.events?.combat;
     if (!combatPresentation?.onHitEffect) return;
     const facing = record.hitFacing ?? 1;
-    combatPresentation.onHitEffect(view.drawX, view.drawY, facing, variant);
+    const entity = view.entity;
+    // 三层 fallback：
+    // 1. record.projectileDestination（服务器 projectile event 带的 body center）← 最准
+    // 2. entity.body center（如果浏览器侧有 body snapshot）
+    // 3. view.drawX/Y（mob 脚底锚点）← 兜底
+    let hitX, hitY;
+    const dest = record.projectileDestination;
+    if (dest) {
+      hitX = dest.x;
+      hitY = dest.y;
+    } else {
+      const body = entity.body;
+      const useBody = body?.active && body.left !== undefined;
+      hitX = useBody ? (body.left + body.right) / 2 : view.drawX;
+      hitY = useBody ? (body.top + body.bottom) / 2 : view.drawY;
+    }
+    combatPresentation.onHitEffect(hitX, hitY, facing, variant);
   }
 
   playSound(view, amount, record) {
