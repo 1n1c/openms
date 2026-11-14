@@ -94,11 +94,13 @@ export class LocalCombat {
   suppressAttack() {
     const record = this.active;
     const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
-    const elapsed = record ? this.now() - record.started : 0;
-    const shouldSuppress =
-      record && !record.rejected && elapsed >= record.duration
-        ? !(record.confirmed || entity?.combatState?.phase === "idle")
-        : Boolean(record && !record.rejected);
+    if (!record || record.rejected) return false;
+    // Gate releases ONLY when server confirms phase=idle — never on
+    // record.confirmed, because confirmed flips true when the server
+    // sends a projectile event (phaseMs=450, still inside attack).
+    // Releasing there let the client begin() the next cycle ~90ms
+    // before the server could consume it, accumulating DRIFT.
+    const shouldSuppress = entity?.combatState?.phase !== "idle";
     if (this._suppressActive && !shouldSuppress) {
       this.held = false;
     }
@@ -115,16 +117,15 @@ export class LocalCombat {
     const record = this.active;
     if (!record || record.rejected) return false;
     const elapsed = this.now() - record.started;
-    // Local still animating — let current() gate normally.
-    if (elapsed < record.duration) return false;
     // Timeout safeguard — authority never replied.
     if (elapsed > record.duration + ATTACK_QUEUE_MS) {
       this.reject(record);
       return false;
     }
-    // Server acknowledged this attack — safe to release. suppressAttack
-    // uses the same confirmed check so both gates lift at once.
-    if (record.confirmed) return false;
+    // Hold the gate until server explicitly confirms phase=idle.
+    // Do NOT release on record.confirmed — that fires when the server
+    // sends projectile events (phaseMs=450), ~90ms before the server
+    // can accept the next edge.
     const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
     if (entity?.combatState?.phase === "idle") return false;
     return true;
@@ -205,9 +206,16 @@ export class LocalCombat {
   }
   current(now = this.now()) {
     const record = this.active;
-    return record && !record.rejected && now - record.started < record.duration
-      ? record
-      : null;
+    if (!record || record.rejected) return null;
+    const elapsed = now - record.started;
+    // Still inside the local animation window — drive it regardless.
+    if (elapsed < record.duration) return record;
+    // Animation wall clock done, but server hasn't confirmed phase→idle yet.
+    // Keep returning the record so draw() continues driving the animation
+    // through the tail gap, and input() cannot begin() the next cycle early.
+    const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
+    if (entity?.combatState?.phase !== "idle") return record;
+    return null;
   }
   match(state) {
     if (!state) return null;
