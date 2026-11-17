@@ -199,7 +199,7 @@ export class OfflineField {
     this.lastKnockback = "none";
     this.lastKnockbackRoll = -1;
     this.lastLandingSequence = this.simulation.landing.sequence;
-    this.mobHit = { skillId: 0, knockbackChance: 0, roll: 0, allowKnockback: true };
+    this.mobHit = { skillId: 0, knockbackChance: 0, strongKnockbackChance: 0, roll: 0, allowKnockback: true };
     this.localHit = {
       amount: 0,
       hpDamage: 0,
@@ -580,11 +580,20 @@ export class OfflineField {
   startPose(name, phase) {
     this.attackName = name;
     const actor = this.scene.actor.actions.get(name);
-    this.attackSpeed = phase === "attack" ? this.effectiveAttackSpeed() : null;
-    this.attackDurationMs =
-      this.attackSpeed === null
-        ? actor.duration
-        : weaponActionDuration(actor, this.attackSpeed);
+    this.attackSpeed = phase === "attack" ? this.combat.equipment.attackSpeed : null;
+    // Server and client must derive attackDurationMs from the same scalar.
+    // applyWeaponAttackSpeed pre-scales frame.delay by equipment-only AS during
+    // avatar composition → animation.duration = Σ scaled frame.delay on the
+    // client.  Server-side OfflineField runs compileAction on original frames
+    // (no applyWeaponAttackSpeed pass), so weaponActionDuration(actor, AS)
+    // re-runs the same scaling formula on frame.attackDelay and yields the
+    // matching total.  Using equipment-only AS (not effectiveAttackSpeed which
+    // folds in booster/speed infusion) keeps both clock sources locked — server
+    // phase advancement, client local record.duration, and animation.duration
+    // all count the same wall milliseconds.
+    this.attackDurationMs = phase === "attack"
+      ? weaponActionDuration(actor, this.combat.equipment.attackSpeed)
+      : actor.duration;
     this.attackReleaseMs = weaponActionRelease(actor, this.attackDurationMs);
     this.attackFired = false;
     this.phase = phase;
@@ -602,16 +611,11 @@ export class OfflineField {
       return Math.max(2, Math.min(10, 6 + (temporary?.booster ?? 0)));
     }
     const skillDelta = this.attackSkill?.id === 4001334 ? -2 : 0;
-    return Math.max(
-      2,
-      Math.min(
-        10,
-        this.combat.equipment.attackSpeed +
-          skillDelta +
-          (temporary?.booster ?? 0) +
-          (temporary?.speedInfusion ?? 0),
-      ),
-    );
+    const eq = this.combat.equipment.attackSpeed;
+    const b = temporary?.booster ?? 0;
+    const si = temporary?.speedInfusion ?? 0;
+    const raw = eq + skillDelta + b + si;
+    return Math.max(2, Math.min(10, raw));
   }
 
   isMagicAttack() {
@@ -694,9 +698,11 @@ export class OfflineField {
     const shot = this.prepareProjectile(target, range);
     shot.damage = count ? this.damageLines[0] : 0;
     shot.hit.critical = count > 0 && !!this.damageCritical[0];
-    // 原始游戏中远程 projectile 攻击不触发 mob knockback
+    // 拷贝 mobHit 的击退参数到 shot.hit，stepProjectiles 命中时用
+    shot.hit.allowKnockback = this.mobHit.allowKnockback;
+    shot.hit.knockbackChance = this.mobHit.knockbackChance;
+    shot.hit.strongKnockbackChance = this.mobHit.strongKnockbackChance;
     this.hooks.onProjectile?.(shot);
-    shot.hit.allowKnockback = false;
   }
 
   /** Acquire a pooled ordinary shot and initialize its target-body flight. */
@@ -786,25 +792,14 @@ export class OfflineField {
     );
     this.skillCombat.enhanceStats(this.impactStats);
     this.mobHit.skillId = this.attackSkill?.id ?? 0;
-    // 原始游戏 mob knockback 只对近战武器攻击生效。
-    // 远程武器 projectile 攻击始终不触发 mob knockback（已在 launchProjectile 中处理）。
-    // 远程武器 melee 攻击（贴脸挥弓）只有在有强力击退技能时才触发。
-    const isRanged = isRangedWeapon(this.combat.weaponType);
-    if (isRanged) {
-      const rank = this.hooks.skillLevel?.(21111001) ?? 0;
-      if (rank > 0) {
-        const info = this.hooks.skillInfo?.(21111001, rank);
-        this.mobHit.knockbackChance = Number(info?.prop ?? 0);
-        this.mobHit.allowKnockback = true;
-      } else {
-        this.mobHit.knockbackChance = 0;
-        this.mobHit.allowKnockback = false;
-      }
-    } else {
-      this.mobHit.allowKnockback = true;
-      // 近战武器：100% 触发击退，strong vs ordinary 由原始武器 info.knockback 决定
-      this.mobHit.knockbackChance = 100;
-    }
+    // mob knockback 规则：
+    // - 所有攻击都 100% 触发普通击退（ordinary）
+    // - 弓/弩近身 melee 攻击（weaponUse.ranged=false + isRangedWeapon=true）有 5% 几率大幅击退（strong）
+    // - 远程 projectile 攻击：只有普通击退，无强击退几率
+    const isRangedMelee = !this.weaponUse.ranged && isRangedWeapon(this.combat.weaponType);
+    this.mobHit.allowKnockback = true;
+    this.mobHit.knockbackChance = 100;
+    this.mobHit.strongKnockbackChance = isRangedMelee ? 5 : 0;
     // 00950921 generates every target before its separate per-line recoil pass.
     for (let index = 0; index < count; index++) {
       this.damageLines[index] = this.skillCombat.basicDamage(
@@ -1629,7 +1624,7 @@ function createProjectile() {
     target: null,
     generation: 0,
     damage: 0,
-    hit: { skillId: 0, knockbackChance: 0, roll: 0, allowKnockback: true },
+    hit: { skillId: 0, knockbackChance: 0, strongKnockbackChance: 0, roll: 0, allowKnockback: true },
   };
 }
 

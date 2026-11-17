@@ -8,8 +8,9 @@ export const MELEE_ACTIONS = Object.freeze([
   ["swingT1", "stabT1"],
   ["swingT1", "swingT2", "swingT3", "stabO1", "stabO2"],
   ["swingO2"],
+  // attack=7 只有 claw(weaponType=47)，无 shoot 系列动作帧，近战和远程都用 swingO1/O2/O3
   ["stabO1", "stabO2"],
-  ["stabO1", "stabO2"],
+  ["stabO1", "stabO2"], // attack=8 handgun(39)/piece(48) 只有 stab 系列，不变
   ["swingT1", "swingT2", "swingT2"],
 ]);
 export const RANGED_ACTIONS = Object.freeze({
@@ -52,8 +53,8 @@ export function isRangedWeapon(type) {
  *  "sword" → sharp melee (sword, spear, dagger, polearm) → hit.img/sword{1,2}
  *  "mace"  → blunt + ranged (blunt, axe, bow, crossBow) → hit.img/mace{1,2}
  *  null    → other ranged/magic (use their own Skill.wz effects, skip hit.img) */
-const SWORD_TYPES = new Set([30, 31, 33, 35, 43, 44]);
-const MACE_TYPES = new Set([32, 34, 45, 46]); // bow(45)/crossBow(46) → mace per original MapleStory
+const SWORD_TYPES = new Set([30, 31, 35, 43, 44]);
+const MACE_TYPES = new Set([32, 33, 34, 45, 46, 47]); // dagger(33)/throwingStar(47)/bow(45)/crossBow(46) → mace per original MapleStory
 
 export function weaponHitGroup(type) {
   if (SWORD_TYPES.has(type)) return "sword";

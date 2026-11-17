@@ -928,19 +928,6 @@ export class OnlineScene {
     if (view.entity.id === this.selfId) {
       this.drawSelfPose(view, simulation);
       this.localCombat?.incoming.drawSelf(view);
-      // DEBUG trace — remove after diagnosis
-      if (globalThis.__traceSelf) {
-        const a = view.animation;
-        const cs = view.entity.combatState;
-        const lc = this.localCombat;
-        console.log(
-          `[SELF f=${a.frame} e=${Math.round(a.elapsedMs)}ms ` +
-          `act=${a.action}/${a.playback} comp=${a.completed}] ` +
-          `phase=${cs?.phase} brace=${cs?.braceMs} ` +
-          `entAct=${view.entity.action} ` +
-          `lcNow=${lc?.current() ? `${Math.round(lc.now()-lc.current().started)}/${lc.current().duration}` : 'null'}`,
-        );
-      }
     }
     if (active && !this.paused) this.observeMob(view, elapsed);
     if (active && !this.paused) this.advanceView(view, elapsed);

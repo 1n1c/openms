@@ -15,11 +15,14 @@ export function resetAttackInput(actor) {
  *  Movement admission is fully decoupled: a dropped attack never throws.
  *  
  *  Phase-busy presses are NOT dropped — they are buffered into attackEdges
- *  (MAX_EDGES=1, so the most recent pending attack overwrites any stale one).
- *  takeAttackInput() has its own ready gate that only consumes from the
- *  queue when phase === "idle", so the buffered press fires automatically
- *  on the very next tick after the current attack completes, exactly like
- *  original MapleStory's seamless held-key behavior. */
+ *  (MAX_EDGES=1).  Unlike the earlier overwrite design, we now KEEP the
+ *  first retained edge in the buffer and drop subsequent held-key presses.
+ *  Overwriting caused the buffer's inputSeq to lag the phase→idle boundary
+ *  by N ticks (one overwrite per held tick during phase!=idle), making
+ *  takeAttackInput emit an inputSeq that no longer matched the client's
+ *  begin() identity.  Keeping the first retained edge keeps that identity
+ *  stable; client soundEcho has a fallback matcher for the rare cases where
+ *  identities still drift. */
 export function retainAttackInput(actor, sample) {
   const pressed = sample.attack && !actor.receivedAttack;
   actor.receivedAttack = sample.attack;
@@ -34,9 +37,12 @@ export function retainAttackInput(actor, sample) {
   // Expire stale entries first so a legitimate late press can still land.
   expireAttackInput(actor);
   if (actor.attackEdges.length >= MAX_EDGES) {
-    // Overwrite the oldest pending edge — held-key behavior means the
-    // player is still pressing; the latest edge is always the valid one.
-    actor.attackEdges.shift();
+    // Buffer full — drop the new press silently.  The earliest-retained
+    // edge already represents "player wants an attack" and will fire at
+    // the next phase→idle boundary.  No need to overwrite with later
+    // held-key ticks — position/state updates are handled independently
+    // by the movement stream, not this attack-edge buffer.
+    return false;
   }
   actor.attackEdges.push({
     inputSeq: sample.inputSeq,
@@ -73,6 +79,11 @@ export function takeAttackInput(actor, ready = true) {
   if (!edge || edge.tick > actor.field.tick) return false;
   actor.attackEdges.shift();
   if (edge.expires < actor.field.tick) return false;
+  // Use the buffer-retained inputSeq — it's the identity of the first press
+  // that triggered this attack cycle.  Overwrites during phase!=idle would
+  // lag the inputSeq behind the phase→idle boundary, but we now drop new
+  // presses (retainAttackInput returns false when buffer is full) so the
+  // first-retained inputSeq stays stable through held-key continuous fire.
   actor.combatInputSeq = edge.inputSeq;
   return true;
 }

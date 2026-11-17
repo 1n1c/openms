@@ -5,14 +5,20 @@ import {
   isRangedWeapon,
   MELEE_ACTIONS,
 } from "../combat/weapon-usage.js";
+import { overlaps, placeBody } from "../world/life-geometry-numeric.js";
+import { animationName } from "../../../shared/motion-schema.js";
 import { projectilePreview } from "./local-projectile-rules.js";
 import { COMBAT_SKILLS } from "../skills/skill-combat-rules.js";
 import { skillAttackAction } from "../skills/skill-action-rules.js";
 
 /** Probe whether any nearby monster falls inside the ranged weapon's
- *  melee reach (≤65px from player center in facing direction, plus
- *  body height slack). Mirrors the server's offline-field probeMeleeTarget().
- *  Uses scene.views which have drawX/drawY rendering positions. */
+ *  melee reach (≤65px from player center in facing direction).
+ *  Mirrors the server's offline-field probeMeleeTarget()/selectAttackTargets()
+ *  by doing a proper rectangle-vs-rectangle overlap against each mob's
+ *  current drawn body geometry, instead of comparing drawY (a single anchor
+ *  point) against the melee rectangle. The old single-point check was wrong
+ *  for weapons whose melee rectangle sits entirely above the player's feet
+ *  (e.g. Rogue claw stabO1 bottom=-15, above drawY=sim.y). */
 function probeCloseTarget(owner, combat, sim) {
   if (!isRangedWeapon(combat.weaponType)) return false;
   const meleeRow = MELEE_ACTIONS[combat.equipment.attack];
@@ -20,28 +26,32 @@ function probeCloseTarget(owner, combat, sim) {
   const scene = owner.hooks.scene();
   if (!scene?.views?.size) return false;
   const facing = sim.facing > 0;
-  // Server uses randomWord to pick swingT1 OR swingT3 — both WZ rectangles differ.
-  // Probe ALL melee actions so ANY hitbox match returns closeTarget=true.
-  // This mirrors server's selectAttackTargets(1) check exactly —
-  // server's additional canStrike reactor hook only matters for edge-case geometry
-  // where client render drifts from server physics; that gap is handled by
-  // scene-events ranged→melee override (which cancels the projectile preview).
+  // Reusable rectangles — matches local-hits.js pattern.
+  const attackBody = {};
+  const mobBodySlot = {};
+  // Server uses randomWord to pick one action; probe ALL so any hitbox match
+  // returns closeTarget=true. Mirrors server's selectAttackTargets(1) check.
   for (const meleeAction of meleeRow) {
     const rect = combat.attacks?.[meleeAction]?.rectangle;
     if (!rect) continue;
-    let left = sim.x + (facing ? -rect.right : rect.left);
-    let right = sim.x + (facing ? -rect.left : rect.right);
-    if (facing) right = Math.min(right, sim.x + 65);
-    else left = Math.max(left, sim.x - 65);
-    const top = sim.y + rect.top;
-    const bottom = sim.y + rect.bottom;
+    placeBody(attackBody, rect, sim, facing);
+    // Server clamps forward reach to 65px — keep identical geometry.
+    if (facing) attackBody.right = Math.min(attackBody.right, sim.x + 65);
+    else attackBody.left = Math.max(attackBody.left, sim.x - 65);
     for (const view of scene.views.values()) {
       if (view.entity?.kind !== "mob") continue;
-      const mobX = view.drawX;
-      const mobY = view.drawY;
-      if (mobX >= left && mobX <= right && mobY >= top && mobY <= bottom) {
-        return true;
-      }
+      // Build mob's world-coordinate body rect from its current drawn frame —
+      // same logic as local-hits.mobBody().
+      const action =
+        view.life?.actions?.[view.animation.action] ??
+        view.life?.actions?.[animationName(view.entity.action)];
+      const frames = action?.frames;
+      if (!frames?.length) continue;
+      const idx = Math.max(0, Math.min(view.animation.frame, frames.length - 1));
+      const body = frames[idx].body;
+      if (!body) continue;
+      placeBody(mobBodySlot, body, { x: view.drawX, y: view.drawY }, view.entity.facing > 0);
+      if (overlaps(attackBody, mobBodySlot)) return true;
     }
   }
   return false;

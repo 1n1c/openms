@@ -1469,6 +1469,7 @@ function receiveMobReaction(mob, amount, facing, attack) {
   // （远程 projectile、无强力击退的远程武器 melee 等）
   if (attack?.allowKnockback === false) return;
   // knockbackChance 语义：击退几率（0=不击退，100=总是击退）
+  // strongKnockbackChance 语义：大幅击退几率（在已触发击退的前提下）
   // 原始游戏中近战武器总是击退，远程武器需技能 prop 几率触发
   if (attack?.roll >= (attack?.knockbackChance ?? 0)) return;
   mob.lastReaction = "below-threshold";
@@ -1477,10 +1478,8 @@ function receiveMobReaction(mob, amount, facing, attack) {
   if (mob.hitRemainingMs > 0) return;
   mob.lastReaction = "missing-hit-artwork";
   if (!mob.actions.hit1) return;
-  // strong vs ordinary 暂时统一走 ordinary；
-  // 后续如需恢复原始武器 info.knockback 的强击退选择，
-  // 可将 knockbackChance 语义拆分为 enableChance + strongChance
-  beginMobHit(mob, facing, false);
+  const strong = (attack?.roll ?? 99) < (attack?.strongKnockbackChance ?? 0);
+  beginMobHit(mob, facing, strong);
 }
 
 /** 0066b7c6..822 preserves an attack pose; 00668d51 gates repeat hit reactions. */

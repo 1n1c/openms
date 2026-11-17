@@ -43,63 +43,26 @@ export class LocalCombat {
     this.bind();
     const edge = sample.attack && !this.held;
     this.held = sample.attack;
-    if (!edge) {
-      // Player released key or held through the duration boundary.
-      // If we have a stale queued entry (pressed inside suppressAttack
-      // window — its wire attack was dropped by the server gate), wait
-      // until current() flips false + suppressAttack lifts, then drop
-      // the queue and clear held so the next real press gets a fresh
-      // aligned identity. Never consume the queue directly — its identity
-      // cannot match what the server actually consumed.
-      if (
-        this.queued.length > 0 &&
-        !this.current() &&
-        !this.staleActive() &&
-        !this.suppressAttack()
-      ) {
-        this.queued.length = 0;
-        this.held = false;
-      }
-      return;
-    }
-    // Edge=true — a real new press.
+    if (!edge) return;
     if (this.staleActive()) {
-      // Blocked locally by authority lag; still record the press as a
-      // queue hint in case current() flips before suppressAttack lifts.
-      // But queue identities are advisory only — never consumed directly.
       this.held = false;
-      if (this.queued.length < MAX_ATTACK_QUEUE) {
-        this.queued.push({
-          identity: inputSeq,
-          expires: this.now() + ATTACK_QUEUE_MS,
-        });
-      }
       return;
     }
-    if (!this.current()) this.begin(null, inputSeq);
-    else if (this.queued.length < MAX_ATTACK_QUEUE) {
-      this.queued.push({
-        identity: inputSeq,
-        expires: this.now() + ATTACK_QUEUE_MS,
-      });
+    if (!this.current()) {
+      this.begin(null, inputSeq);
     }
   }
   /** Suppress attack=true on the wire. Same release condition as
    *  staleActive() — both gates must lift together so every begin()
-   *  has a matching wire attack=true. Releases when the current
-   *  record is confirmed (server already acknowledged it) OR when
-   *  server phase explicitly flips to idle. Transition hook clears
-   *  held so a player holding the key through the block window gets
-   *  a fresh edge with the correct aligned identity on the next tick. */
+   *  has a matching wire attack=true.  Gate lifts when server confirms
+   *  phase=idle, guaranteeing the previous attack has been fully
+   *  processed (projectile queued, hit boxes resolved) before the next
+   *  cycle begins.  Never lift on record.confirmed — that fires at
+   *  phaseMs=releaseMs (projectile launch, still inside attack). */
   suppressAttack() {
     const record = this.active;
     const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
     if (!record || record.rejected) return false;
-    // Gate releases ONLY when server confirms phase=idle — never on
-    // record.confirmed, because confirmed flips true when the server
-    // sends a projectile event (phaseMs=450, still inside attack).
-    // Releasing there let the client begin() the next cycle ~90ms
-    // before the server could consume it, accumulating DRIFT.
     const shouldSuppress = entity?.combatState?.phase !== "idle";
     if (this._suppressActive && !shouldSuppress) {
       this.held = false;
@@ -107,47 +70,33 @@ export class LocalCombat {
     this._suppressActive = shouldSuppress;
     return shouldSuppress;
   }
-  /** Blocks new local predictions. Same logic as suppressAttack() —
-   *  both gates must lift together so begin() and wire attack=true
-   *  always share the same inputSeq identity. Releases when either:
-   *    1. Server sent combat.attack event (confirmed=true), OR
-   *    2. Server explicitly reported phase=idle.
-   *  Also self-clears on ATTACK_QUEUE_MS timeout (network lost). */
+  /** Blocks new local predictions until the current record's local animation
+   *  duration expires.  Wire events are gated separately by suppressAttack()
+   *  (server phase=idle), which defers authority — this method gates only
+   *  the local begin() so we never have two overlapping local animations.
+   *  Timeout safeguard remains for lost-network fallback. */
   staleActive() {
     const record = this.active;
     if (!record || record.rejected) return false;
+    // 和 suppressAttack() 同步释放。
+    // 之前 staleActive 只看本地 duration → duration 过期就放行 begin
+    // 但 suppressAttack 还在挡 wire（等 server phase→idle）→ begin 和 wire 脱节
+    // → begin 用的 inputSeq ≠ server wire 上收到的 inputSeq → identity 漂移
+    const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
+    if (entity?.combatState?.phase !== "idle") return true;
     const elapsed = this.now() - record.started;
-    // Timeout safeguard — authority never replied.
     if (elapsed > record.duration + ATTACK_QUEUE_MS) {
       this.reject(record);
       return false;
     }
-    // Hold the gate until server explicitly confirms phase=idle.
-    // Do NOT release on record.confirmed — that fires when the server
-    // sends projectile events (phaseMs=450), ~90ms before the server
-    // can accept the next edge.
-    const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
-    if (entity?.combatState?.phase === "idle") return false;
-    return true;
+    return elapsed < record.duration;
   }
   update() {
-    // Drop stale queue entries and trigger the held-clear that makes the
-    // next real press produce a correctly aligned edge. Queue identities
-    // are never consumed directly — they are placeholders for "the player
-    // wants another attack soon", and the real begin() must happen from
-    // a fresh input() edge carrying the current tick's inputSeq.
+    // Held-clear safety net: if input() somehow missed the held-expiry tick,
+    // this frame-level gate catches it.
     if (this.staleActive()) return;
-    const now = this.now();
-    if (
-      this.queued.length > 0 &&
-      !this.current() &&
-      !this.suppressAttack()
-    ) {
-      this.queued.length = 0;
+    if (!this.current()) {
       this.held = false;
-    }
-    while (this.queued[0] && this.queued[0].expires < now) {
-      this.queued.shift();
     }
   }
   begin(skillId, identity) {
@@ -208,18 +157,41 @@ export class LocalCombat {
     const record = this.active;
     if (!record || record.rejected) return null;
     const elapsed = now - record.started;
-    // Still inside the local animation window — drive it regardless.
+    // Animation wall clock owns visual timing — once duration expires
+    // the compiled frames have been fully walked and the final pose
+    // must not stall an extra ~100ms waiting for the server's phase→idle
+    // echo.  staleActive()/suppressAttack() still gate new begin() on
+    // combatState.phase, so dropping the tail gap here cannot admit a
+    // misaligned next attack.
     if (elapsed < record.duration) return record;
-    // Animation wall clock done, but server hasn't confirmed phase→idle yet.
-    // Keep returning the record so draw() continues driving the animation
-    // through the tail gap, and input() cannot begin() the next cycle early.
-    const entity = this.scene?.views?.get(this.scene.selfId)?.entity;
-    if (entity?.combatState?.phase !== "idle") return record;
     return null;
   }
   match(state) {
     if (!state) return null;
-    return this.records.get(state.feedbackId ?? state.inputSeq) ?? null;
+    const key = state.feedbackId ?? state.inputSeq;
+    return this.records.get(key) ?? null;
+  }
+  /** Like match(), but falls back to the freshest active self-owned record
+   *  when exact identity lookup misses.  This bridges the client begin()
+   *  identity and the server-echoed inputSeq when held-key continuous fire
+   *  makes the server's buffer-retained inputSeq lag behind by N ticks.
+   *  Used by soundEcho, ammunitionEcho, and scene-events.projectile() —
+   *  every path that needs to tie a server event back to the client's
+   *  originating local record. */
+  matchOrFallback(state) {
+    let record = this.match(state);
+    if (record) return record;
+    const now = this.now();
+    let freshest = null;
+    for (const candidate of this.records.values()) {
+      if (candidate.rejected) continue;
+      const age = now - candidate.started;
+      if (age > candidate.duration + 1000) continue;
+      if (!freshest || candidate.started > freshest.started) {
+        freshest = candidate;
+      }
+    }
+    return freshest;
   }
   owns(entity) {
     return (
@@ -261,8 +233,10 @@ export class LocalCombat {
     return true;
   }
   soundEcho(event) {
-    const record =
-      event.actorId === this.scene?.selfId ? this.match(event) : null;
+    // Only our own attacks need echo suppression — mob attacks don't have
+    // a local mirror that double-plays.
+    if (event.actorId !== this.scene?.selfId) return false;
+    const record = this.matchOrFallback(event);
     if (record) record.confirmed = true;
     return Boolean(record?.soundPlayed);
   }

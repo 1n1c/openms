@@ -469,56 +469,25 @@ export class AuthorityCombat extends OfflineField {
       this.store.profileTransactionPending ||
       this.actor.skillTask
     ) {
-      console.log(
-        `[SRV-SKIP] tick=${this.actor?.field?.tick ?? "?"} ` +
-        `state=${this.actor?.state} retiring=${this.actor?.retiring} ` +
-        `delivErr=${this.actor?.deliveryError} pendIn=${this.hasPendingIncoming} ` +
-        `profileTx=${this.store?.profileTransactionPending} skill=${!!this.actor?.skillTask}`,
-      );
       return;
     }
     const edge = takeAttackInput(this.actor, this.phase === "idle");
-    if (edge) {
-      console.log(
-        `[SRV-EDGE] tick=${this.actor.field.tick} inputSeq=${this.actor.combatInputSeq} ` +
-        `phase=${this.phase} phaseMs=${this.phaseMs.toFixed(0)}`,
-      );
-    }
     this.wasAttack = Boolean(input.attack);
     const phaseMsBefore = this.phaseMs;
     this.phaseMs += ms;
     const phaseAfter = this.phase;
     const firedBefore = this.attackFired;
     const phaseBeforeAdvance = this.phase;
-    console.log(
-      `[SRV-TICK] tick=${this.actor.field.tick} phase=${phaseAfter} ` +
-      `phaseMs ${phaseMsBefore.toFixed(0)}→${this.phaseMs.toFixed(0)} ` +
-      `release=${this.attackReleaseMs?.toFixed(0) ?? "?"} ` +
-      `dur=${this.attackDurationMs?.toFixed(0) ?? "?"} fired=${firedBefore}`,
-    );
     updateHitboxes(this.hitboxes, this.simulation, this.receiverContext);
     this.stepProjectiles(ms);
     this.skillCombat.step(ms);
     this.diseases.step(ms);
     this.receiveFallLanding();
     if (this.hasPendingIncoming) {
-      console.log(
-        `[SRV-PENDING] tick=${this.actor.field.tick} phase=${this.phase} phaseMs=${this.phaseMs.toFixed(0)}`,
-      );
       return;
     }
     this.stepPlayer(edge, input);
     // After stepPlayer → advancePlayerPhase ran inside it. Detect transitions.
-    if (this.phase === "attack" && !firedBefore && this.attackFired) {
-      console.log(
-        `[SRV-IMPACT] tick=${this.actor.field.tick} phaseMs=${this.phaseMs.toFixed(0)} release=${this.attackReleaseMs.toFixed(0)}`,
-      );
-    }
-    if (phaseBeforeAdvance === "attack" && this.phase === "idle") {
-      console.log(
-        `[SRV-PHASE] tick=${this.actor.field.tick} attackDONE phase→idle phaseMs=${this.phaseMs.toFixed(0)} duration=${this.attackDurationMs.toFixed(0)}`,
-      );
-    }
   }
 
   /** Shared authored areas run after outgoing impacts and before ordinary contact, as offline. */
