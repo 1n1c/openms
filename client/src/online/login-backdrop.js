@@ -371,6 +371,9 @@ export class LoginBackdrop {
     for (const { button, path } of login.accountButtons) {
       this.skin(button, path);
     }
+    if (login.saveIdCheckbox && login.saveIdHost) {
+      this.skinCheckbox(login.saveIdCheckbox, login.saveIdHost, "Title/check");
+    }
   }
 
   skin(button, path, resource = this.resource) {
@@ -409,6 +412,31 @@ export class LoginBackdrop {
     this.buttons.push(entry);
     this.paintButton(entry);
     return entry;
+  }
+
+  /** 二态复选框贴图。host 必须是 container 元素（不能是 <input> void 元素）。
+   *  Asset ID 格式：${path}/0 = 未勾选，${path}/1 = 已勾选。 */
+  skinCheckbox(checkbox, host, path, resource = this.resource) {
+    const normal = resource.manifest.metadata.assets[`${path}/0`];
+    const checked = resource.manifest.metadata.assets[`${path}/1`];
+    if (!normal || !checked) {
+      console.warn(`[login-backdrop] checkbox 贴图缺失: ${path}, 使用原生样式`);
+      return null;
+    }
+    const panel = this.surface(host, path, [normal.width, normal.height], resource);
+    const entry = { checkbox, host, panel, states: {} };
+    entry.states.normal = panel.stateImage(`${path}/0`, normal.origin.x, normal.origin.y);
+    entry.states.checked = panel.stateImage(`${path}/1`, checked.origin.x, checked.origin.y);
+    checkbox.addEventListener("change", () => this.paintCheckbox(entry), { signal: this.controller.signal });
+    this.buttons.push(entry);
+    this.paintCheckbox(entry);
+    return entry;
+  }
+
+  paintCheckbox(entry) {
+    const state = entry.checkbox.checked ? "checked" : "normal";
+    const visible = entry.states[state];
+    for (const sprite of Object.values(entry.states)) sprite.container.visible = sprite === visible;
   }
 
   /** Page arrows are two authored image states, not NewChar's small row arrows. */
@@ -497,6 +525,7 @@ export class LoginBackdrop {
   }
 
   paintButton(entry) {
+    if (entry.checkbox) { this.paintCheckbox(entry); return; }
     const state = entry.button.disabled
       ? "disabled"
       : entry.pressed

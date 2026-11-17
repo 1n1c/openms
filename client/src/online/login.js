@@ -21,6 +21,7 @@ const CHARACTER_NAME_PATTERN = /^[A-Za-z0-9]{4,13}$/;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 256;
 const STAT_KEYS = ["str", "dex", "int", "luk"];
+const SAVED_LOGIN_ID_KEY = "maple.login.savedId";
 /** 00618026 paints the eight Info choices first, followed by gender (row8). */
 const CREATE_ROWS = [
   ["face", "Face"],
@@ -268,6 +269,10 @@ export class OnlineLogin {
     form.autocomplete = "on";
     this.name = textInput("name", "Account name", 16);
     this.password = passwordInput("password", "Password", "current-password");
+    try {
+      const saved = localStorage.getItem(SAVED_LOGIN_ID_KEY);
+      if (saved && ACCOUNT_NAME_PATTERN.test(saved)) this.name.value = saved;
+    } catch { /* storage 不可用时静默跳过 */ }
     form.append(
       field("Account name", this.name),
       field("Password", this.password),
@@ -296,8 +301,9 @@ export class OnlineLogin {
     for (const [action, label, path, x, y] of [
       ["home", "Homepage", "Title/BtHomePage", 524, 348],
       ["quit", "Quit", "Title/BtQuit", 624, 348],
-      ["recovery", "Find login ID", "Title/BtLoginIDLost", 554, 301],
-      ["recovery", "Find password", "Title/BtPasswdLost", 636, 302],
+      ["saveid", "Save login ID", "Title/BtLoginIDSave", 448, 302],
+      ["recovery", "Find login ID", "Title/BtLoginIDLost", 552, 302],
+      ["recovery", "Find password", "Title/BtPasswdLost", 634, 302],
     ]) {
       const button = element(
         "button",
@@ -315,6 +321,36 @@ export class OnlineLogin {
       this.accountButtons.push({ button, path });
       stage.append(button);
     }
+    // Checkbox for Save login ID — sibling of buttons (not child, avoids pointerleave issues).
+    // Asset: Title/check/0 = 未勾选, Title/check/1 = 已勾选.
+    const CHECKBOX_W = 18;
+    const CHECKBOX_H = 23;
+    const GAP = 4;
+    const SAVEID_X = 448;
+    const SAVEID_Y = 302;
+    let savedIdExists = false;
+    try {
+      savedIdExists = !!localStorage.getItem(SAVED_LOGIN_ID_KEY);
+    } catch { /* storage 不可用 */ }
+    this.saveIdHost = document.createElement("div");
+    this.saveIdHost.className = "online-login-checkbox-host";
+    this.saveIdHost.style.cssText = `position:absolute;left:${SAVEID_X - CHECKBOX_W - GAP}px;top:${SAVEID_Y}px;width:${CHECKBOX_W}px;height:${CHECKBOX_H}px;`;
+    this.saveIdCheckbox = document.createElement("input");
+    this.saveIdCheckbox.type = "checkbox";
+    this.saveIdCheckbox.checked = savedIdExists;
+    this.saveIdCheckbox.setAttribute("aria-label", "Save login ID");
+    this.saveIdCheckbox.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;cursor:pointer;";
+    this.listen(this.saveIdCheckbox, "change", () => {
+      const name = this.name.value.trim();
+      if (this.saveIdCheckbox.checked) {
+        if (!ACCOUNT_NAME_PATTERN.test(name)) { this.saveIdCheckbox.checked = false; return; }
+        try { localStorage.setItem(SAVED_LOGIN_ID_KEY, name); } catch { /* ignore */ }
+      } else {
+        try { localStorage.removeItem(SAVED_LOGIN_ID_KEY); } catch { /* ignore */ }
+      }
+    });
+    this.saveIdHost.append(this.saveIdCheckbox);
+    stage.append(this.saveIdHost);
   }
 
   accountAction(action) {
@@ -322,6 +358,12 @@ export class OnlineLogin {
     if (action === "home") window.location.assign("https://docs.openms.dev");
     else if (action === "quit") window.location.assign("about:blank");
     else if (action === "recovery") this.recovery.open();
+    else if (action === "saveid") this.saveLoginID();
+  }
+
+  saveLoginID() {
+    if (!this.saveIdCheckbox) return;
+    this.saveIdCheckbox.checked = !this.saveIdCheckbox.checked;
   }
 
   buildRegistration() {

@@ -5,6 +5,52 @@ const MAX_CACHE_ENTRIES = 64;
 const MAX_SOURCES = 24;
 const MAX_PENDING = 32;
 const PCM_SCAN_SAMPLES = 65536;
+const AUDIO_SETTINGS_KEY = "maple.audio.settings.v1";
+const AUDIO_SETTINGS_BYTES = 2048;
+
+/** Browsers retain the last audio choice across reloads; invalid stored values fall back to defaults. */
+function loadAudioSettings() {
+  const defaults = {
+    BGM: { volume: 64, mute: false },
+    SE: { volume: 64, mute: false },
+  };
+  try {
+    const text = localStorage.getItem(AUDIO_SETTINGS_KEY);
+    if (text === null) return defaults;
+    if (text.length > AUDIO_SETTINGS_BYTES) return defaults;
+    const parsed = JSON.parse(text);
+    if (!parsed || parsed.version !== 1 || typeof parsed.settings !== "object") {
+      return defaults;
+    }
+    const result = {};
+    for (const category of ["BGM", "SE"]) {
+      const value = parsed.settings[category];
+      if (
+        Number.isInteger(value?.volume) &&
+        value.volume >= 0 &&
+        value.volume <= 128 &&
+        typeof value.mute === "boolean"
+      ) {
+        result[category] = { volume: value.volume, mute: value.mute };
+      } else {
+        result[category] = { ...defaults[category] };
+      }
+    }
+    return result;
+  } catch {
+    return defaults;
+  }
+}
+
+function saveAudioSettings(settings) {
+  const text = JSON.stringify({ version: 1, settings });
+  if (text.length > AUDIO_SETTINGS_BYTES) return;
+  try {
+    localStorage.setItem(AUDIO_SETTINGS_KEY, text);
+  } catch {
+    // Storage may be unavailable (private mode, quota, etc.); ignore silently.
+  }
+}
 
 /** Yield between bounded validation slices, never skipping original decoded samples. */
 function yieldAudioWork() {
@@ -113,11 +159,8 @@ export class AudioEngine {
     this.bgm = null;
     this.wanted = null;
     this.destroyed = false;
-    // Browser starting preference, not the original settings slider default.
-    this.settings = {
-      BGM: { volume: 64, mute: false },
-      SE: { volume: 64, mute: false },
-    };
+    // Restore last browser preference from local storage; falls back to defaults on first visit.
+    this.settings = loadAudioSettings();
   }
   async enable() {
     if (this.destroyed) throw aborted();
@@ -173,6 +216,7 @@ export class AudioEngine {
     originalVolumeGain(volume);
     this.settings[category].volume = volume;
     this.settings[category].mute = mute;
+    saveAudioSettings(this.settings);
     if (this.masters) this.applyVolume(category);
   }
   applyVolume(category) {
