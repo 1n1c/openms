@@ -84,21 +84,50 @@ test("creation stats conserve the25-point baseline and enforce integer4..13 boun
   }
 });
 
-test("creation name policy allows only4..13 ASCII alphanumeric characters", () => {
-  const accepted = ["Abc1", "Abcdefghijk12"];
+test("creation name policy: weight 4-13 (hanzi=2, ascii=1), rejects other scripts and symbols", () => {
+  // 策略：白名单 = ASCII 字母/数字 + CJK 基本汉字/扩展 A；
+  // 权重：汉字=2，ASCII=1；总权重 4-13。
+  const accepted = [
+    // 纯汉字：权重 2×N
+    "测试", // 2×2 = 4（最短纯中文）
+    "测试名字", // 4×2 = 8
+    "测试名字二", // 6×2 = 12（最长纯中文，下一个=7×2=14超上限）
+    // 纯英文：权重 1×N
+    "Abc1", // 4×1 = 4（最短英文）
+    "Abcdefghijk12", // 13×1 = 13（最长）
+    "Hero42", // 英文+数字
+    // 混合
+    "测A试B", // 2×2 + 2×1 = 6
+    "a中b文c名d字", // 4×2 + 4×1 = 12
+    "测名字ABC", // 3×2 + 3×1 = 9
+  ];
   for (const name of accepted) {
     expect(validateCharacterCreation({ ...request, name }, catalog).name).toBe(
       name,
     );
   }
   for (const name of [
-    "Ab1",
-    "Abcdefghijk1234",
+    // 权重越界
+    "测", // 2 < 4
+    "测试名字七八九", // 7×2 = 14 > 13
+    "Abc", // 3 < 4
+    "Abcdefghijk1234", // 14 > 13
+    "测试测名字七八九", // 汉字太多
+    // 空 / 非字符串
+    "",
+    1234,
+    // 特殊符号
+    "Hero Name",
     "Hero_name",
     "Hero-name",
+    "Abc!@#",
+    // 非白名单脚本
+    "カタカナ",
+    "한글이름",
     "Héro",
-    "Hero Name",
-    1234,
+    "测试emoji😀",
+    // 控制字符
+    "Test\u0001Name",
   ]) {
     expect(() =>
       validateCharacterCreation({ ...request, name }, catalog),

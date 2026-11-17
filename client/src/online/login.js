@@ -17,7 +17,34 @@ const CHARACTERS_PER_PAGE = 3;
 const MAX_NONCE = 64 * 1024 * 1024;
 const POW_YIELD_HASHES = 512;
 const ACCOUNT_NAME_PATTERN = /^[A-Za-z0-9_-]{3,16}$/;
-const CHARACTER_NAME_PATTERN = /^[A-Za-z0-9]{4,13}$/;
+// 角色名校验（与服务端 character-creation.js 完全一致）：
+// 字符白名单 = ASCII 字母/数字 + CJK 统一汉字；
+// 汉字权重=2，ASCII 权重=1；总权重 4–13。
+function isValidCharacterName(name) {
+  if (typeof name !== "string" || name.length === 0) return false;
+  let weight = 0;
+  for (let i = 0; i < name.length; i++) {
+    const cp = name.charCodeAt(i);
+    if (
+      (cp >= 0x41 && cp <= 0x5a) || // A-Z
+      (cp >= 0x61 && cp <= 0x7a) || // a-z
+      (cp >= 0x30 && cp <= 0x39) // 0-9
+    ) {
+      weight += 1;
+      continue;
+    }
+    if (
+      (cp >= 0x4e00 && cp <= 0x9fff) || // CJK 基本汉字
+      (cp >= 0x3400 && cp <= 0x4dbf) // CJK 扩展 A
+    ) {
+      weight += 2;
+      continue;
+    }
+    return false;
+  }
+  return weight >= 4 && weight <= 13;
+}
+const CHARACTER_NAME_PATTERN = { test: isValidCharacterName };
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 256;
 const STAT_KEYS = ["str", "dex", "int", "luk"];
@@ -884,7 +911,7 @@ export class OnlineLogin {
     this.nameNote = element(
       "p",
       "online-login-note",
-      "4 to 13 letters or digits.",
+      "Total 4–13 chars (1 Chinese = 2, 1 letter/digit = 1).",
     );
     step.append(
       field("Character name", this.characterNameInput),
@@ -1228,7 +1255,9 @@ export class OnlineLogin {
   async createCharacter() {
     const name = this.characterNameInput.value.trim();
     if (!CHARACTER_NAME_PATTERN.test(name)) {
-      this.notify("Character names use 4 to 13 letters or digits.");
+      this.notify(
+        "Character names: total 4–13 chars (1 Chinese = 2, 1 letter/digit = 1).",
+      );
       return;
     }
     if (this.pending || this.destroyed) return;

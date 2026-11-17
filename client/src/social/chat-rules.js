@@ -1,4 +1,8 @@
-// Original008d379c/008d549f; ordinary input is70 printable ASCII characters.
+// Original008d379c/008d549f bound ordinary input to 70 printable ASCII characters.
+// This client accepts the same code-unit count but permits any Unicode printable
+// character (中文、日本語、한국어、emoji …) so long as it is not a C0/C1 control
+// or DEL — matching what the server-side admission in interaction-chat.js
+// already allows.
 export const CHAT_LIMIT = 70;
 export const CHAT_RATE_LIMITS = Object.freeze({
   repeat: 30000,
@@ -6,8 +10,11 @@ export const CHAT_RATE_LIMITS = Object.freeze({
   cooldown: 2800,
 });
 
+/** Strip C0/C1/DEL control characters that the original wire protocol could not
+ *  carry, but preserve every other Unicode scalar so that non-Western scripts
+ *  and emoji pass through to the chat log and server unchanged. */
 export function sanitizeChat(text) {
-  return text.replace(/[^\x20-\x7e]/g, " ").trim();
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
 }
 
 /** 004904be: shared original four-message gates; UI owns its history and counters. */

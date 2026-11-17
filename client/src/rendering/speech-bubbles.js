@@ -13,6 +13,7 @@ const NAME_LIMIT = 13;
 const MAX_TEXT_UNITS = CHAT_LIMIT + NAME_LIMIT + 3;
 const FIRST_PRINTABLE = 0x20;
 const PRINTABLE_COUNT = 95;
+const LAST_PRINTABLE = FIRST_PRINTABLE + PRINTABLE_COUNT - 1; // 0x7e
 const DISPLAY_MS = 5000; // 00937495 / 00978b4f push 0x1388.
 const PART_NAMES = ["nw", "n", "ne", "w", "c", "e", "sw", "s", "se", "arrow"];
 const TILED = new Set(["n", "w", "c", "e", "s"]);
@@ -21,6 +22,9 @@ const FONT = "12px Arial, sans-serif"; // Browser substitute for the original fo
 const SKIN_ALPHA = 253 / 255; // 0048a707: Copy(..., alpha=0xfd), before drawing text.
 const DESTROY_DISPLAY = Object.freeze({ children: true });
 const SPEECH_DEPTH = 398300; // 0048af8b..90: native world B + 0x613dc.
+
+/** 原始客户端只在 0x20-0x7e 范围缓存字形前进量；openms 扩展到整个 Unicode，
+ *  对非 ASCII 字符按需用 CanvasRenderingContext2D.measureText() 测量并缓存。*/
 
 /** Validate the one ordinary WZ skin before constructing any display resources. */
 function skinParts(resource, skin = "0") {
@@ -94,16 +98,27 @@ function validateHeadAnchor(pose, camera) {
 }
 
 function isLineBreak(character) {
-  return character === " " || ".,!?".includes(character);
+  return (
+    character === " " ||
+    ".,!?。？！、".includes(character) || // 中英文标点都算行尾边界
+    // 中文文本不含空格，字符间都是潜在的断行点
+    (character.charCodeAt(0) > 0x7e &&
+      !"，；：）】》」』".includes(character))
+  );
 }
 
-/** Canvas.dll 50005347: integer glyph advances, with punctuation kept at word boundaries. */
+/** Canvas.dll 50005347: integer glyph advances, with punctuation kept at word boundaries.
+ *  advances 可以是 `getAdvance(codePoint)` 函数，也可以是 Uint16Array / 普通数组（向后兼容）。 */
 export function speechLineEnd(text, start, maximum, advances) {
+  const getAdvance =
+    typeof advances === "function"
+      ? advances
+      : (code) => advances[code - FIRST_PRINTABLE] ?? 10;
   let width = 0;
   let sawSpace = false;
   for (let index = start; index < text.length; index++) {
     const character = text[index];
-    width += advances[text.charCodeAt(index) - FIRST_PRINTABLE];
+    width += getAdvance(text.charCodeAt(index));
     if (character === " ") sawSpace = true;
     if (width <= maximum) continue;
     if (!sawSpace || character === " ") return index;
@@ -119,9 +134,13 @@ export function speechLineEnd(text, start, maximum, advances) {
 
 /** Canvas.dll 500051cd sums cached per-glyph advances; it does not kern a whole string. */
 function speechTextWidth(text, advances) {
+  const getAdvance =
+    typeof advances === "function"
+      ? advances
+      : (code) => advances[code - FIRST_PRINTABLE] ?? 10;
   let width = 0;
   for (let index = 0; index < text.length; index++) {
-    width += advances[text.charCodeAt(index) - FIRST_PRINTABLE];
+    width += getAdvance(text.charCodeAt(index));
   }
   return width;
 }
@@ -164,6 +183,8 @@ export class SpeechBubbles {
     this.height = 0;
     this.lines = [];
     this.advances = new Uint16Array(PRINTABLE_COUNT);
+    // 非 ASCII 字形的前进量按需测量并缓存；key 是 code point (number)。
+    this.unicodeAdvances = new Map();
     this.lineWidths = [];
     this.fontAscent = 0;
     this.destroyed = false;
@@ -224,7 +245,8 @@ export class SpeechBubbles {
       throw new Error("NPC speech owner requires a fresh original npc skin");
     }
     this.maxTextUnits = 256;
-    this.advances = new Uint16Array(65536 - FIRST_PRINTABLE);
+    this.advances = new Uint16Array(PRINTABLE_COUNT);
+    this.unicodeAdvances = new Map();
     this.parts = skinParts(resource, "npc");
     this.buildDisplay(record.color);
     this.resource = resource;
@@ -242,13 +264,7 @@ export class SpeechBubbles {
       }
     }
     for (let index = 0; index < text.length; index++) {
-      const code = text.charCodeAt(index) - FIRST_PRINTABLE;
-      if (!this.advances[code]) {
-        this.advances[code] = Math.max(
-          1,
-          Math.round(this.context.measureText(text[index]).width),
-        );
-      }
+      this.lookupAdvance(text.charCodeAt(index));
     }
     this.layoutText(text);
     const canvas = document.createElement("canvas");
@@ -350,12 +366,27 @@ export class SpeechBubbles {
     }
   }
 
+  /** 统一查询字形前进量：ASCII 查预缓存，非 ASCII 动态测量并缓存。 */
+  lookupAdvance(code) {
+    if (code >= FIRST_PRINTABLE && code <= LAST_PRINTABLE) {
+      return this.advances[code - FIRST_PRINTABLE];
+    }
+    let advance = this.unicodeAdvances.get(code);
+    if (advance === undefined) {
+      const ch = String.fromCharCode(code);
+      advance = Math.max(1, Math.round(this.context.measureText(ch).width));
+      this.unicodeAdvances.set(code, advance);
+    }
+    return advance;
+  }
+
+  /** 只过滤 C0/C1 控制字符和 DEL，保留 Unicode 可打印字符（中文、emoji …）。 */
   printable(text, maximum) {
     return (
       typeof text === "string" &&
       text.length >= 1 &&
       text.length <= maximum &&
-      !/[^\x20-\x7e]/.test(text)
+      !/[\u0000-\u001f\u007f-\u009f]/.test(text)
     );
   }
 
@@ -394,13 +425,14 @@ export class SpeechBubbles {
     const maximum = tile.width * MAX_COLUMNS;
     this.lines.length = 0;
     this.lineWidths.length = 0;
+    const getAdvance = this.lookupAdvance.bind(this);
     let start = 0;
     for (
       let count = 0;
       start < text.length && count < this.maxTextUnits;
       count++
     ) {
-      const end = speechLineEnd(text, start, maximum, this.advances);
+      const end = speechLineEnd(text, start, maximum, getAdvance);
       if (end <= start) throw new Error("Speech glyph exceeds its line budget");
       let trimmed = end;
       if (end < text.length) {
@@ -409,7 +441,7 @@ export class SpeechBubbles {
       }
       const line = text.slice(start, trimmed);
       this.lines.push(line);
-      this.lineWidths.push(speechTextWidth(line, this.advances));
+      this.lineWidths.push(speechTextWidth(line, getAdvance));
       start = end;
       while (start < text.length && text[start] === " ") start++;
     }
@@ -465,7 +497,7 @@ export class SpeechBubbles {
         this.topMargin - 1 + this.fontAscent + i * this.parts.c.asset.height;
       for (let character = 0; character < line.length; character++) {
         this.context.fillText(line[character], x, y);
-        x += this.advances[line.charCodeAt(character) - FIRST_PRINTABLE];
+        x += this.lookupAdvance(line.charCodeAt(character));
       }
     }
     this.context.restore();
