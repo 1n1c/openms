@@ -77,46 +77,13 @@ function validateHair(set, hair) {
   }
 }
 
-/** 角色名校验（原版 MapleStory 字节权重语义）：
- * 字符白名单 = ASCII 字母/数字 + CJK 统一汉字。
- * 长度权重：汉字 = 2，ASCII = 1；总权重 4–13。
- * 示例：
- *   - "测试" → 2×2 = 4  ✅ 纯汉字最短
- *   - "测试名字七八九" → 7×2 = 14  ❌ 超上限
- *   - "Abc1" → 4×1 = 4  ✅ 英文最短
- *   - "测A试B" → 2×2 + 2×1 = 6  ✅ 混合
- * 拒绝：空格、标点、emoji、控制字符、日文假名、韩文、拉丁扩展等。 */
-function isValidCharacterName(name) {
-  if (typeof name !== "string") return false;
-  if (name.length === 0) return false;
-  let weight = 0;
-  for (let i = 0; i < name.length; i++) {
-    const cp = name.charCodeAt(i);
-    if (
-      (cp >= 0x41 && cp <= 0x5a) || // A-Z
-      (cp >= 0x61 && cp <= 0x7a) || // a-z
-      (cp >= 0x30 && cp <= 0x39) // 0-9
-    ) {
-      weight += 1;
-      continue;
-    }
-    if (
-      (cp >= 0x4e00 && cp <= 0x9fff) || // CJK 基本汉字
-      (cp >= 0x3400 && cp <= 0x4dbf) // CJK 扩展 A
-    ) {
-      weight += 2;
-      continue;
-    }
-    return false; // 其他全部拒绝
-  }
-  return weight >= 4 && weight <= 13;
-}
-
 /** The packaged baseline totals25; appearance requests may select only original
  * create choices that are also rendered catalog entries. */
 export function validateCharacterCreation(body, { avatar, create }) {
   closedRecord(body, BODY_KEYS);
-  if (!isValidCharacterName(body.name)) invalid();
+  if (typeof body.name !== "string" || !/^[A-Za-z0-9]{4,13}$/.test(body.name)) {
+    invalid();
+  }
   if (body.gender !== 0 && body.gender !== 1) invalid();
   const set = createSet(create, body.gender);
   originalChoice(set, "skin", body.skin);
