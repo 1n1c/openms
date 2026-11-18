@@ -253,10 +253,16 @@ export function decodeCanvas(canvas, options) {
   // and uses only Canvas a0/a1 for time-based decay. When boostAlpha is true,
   // every pixel with alpha > 0 is set to alpha = 255, preserving the shape
   // but making every drawn pixel fully opaque.
+  // Skip blue key-color background pixels (MapleStory sprite tradition) that
+  // survive as low-alpha edge noise on format-1/2 canvases — boosting them
+  // produces a thick blue halo around the afterimage silhouette.
   if (options?.boostAlpha) {
     const rgba = output.rgba;
-    for (let i = 3; i < rgba.length; i += 4) {
-      if (rgba[i] > 0) rgba[i] = 255;
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (rgba[i + 3] === 0) continue;
+      const r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+      if (r < 80 && g < 80 && b > 180) { rgba[i + 3] = 0; continue; }
+      rgba[i + 3] = 255;
     }
   }
 

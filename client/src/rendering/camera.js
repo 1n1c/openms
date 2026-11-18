@@ -3,10 +3,21 @@ import { prepareBounds } from "../physics/bounds.js";
 
 // Physics manifests are immutable. Cache geometry once, never scan footholds per frame.
 const cameraRects = new WeakMap();
-// 00437b32: the camera target vector is attached fifty pixels above local-user feet.
-const CAMERA_TARGET_Y = -50;
+// Target foot position as a fraction of viewport height from the bottom (25%).
+// This translates to an anchor offset of -25% of viewport height in evaluateCameraFilter:
+//   footScreenY = halfViewport - offsetY  →  0.75h = 0.50h - offsetY  →  offsetY = -0.25h
+const FOOT_BOTTOM_RATIO = 0.25;
 // Shape2D.dll 51408e33: FCOM qword [5140d978], bytes 0000000000003c40.
 const CAMERA_FILTER_DEADBAND = 28;
+
+/** Returns the Y offset applied to feet before the camera filter so that,
+ *  at ideal (non-clamped) follow, the character lands `footBottomRatio`
+ *  of the viewport height from the bottom (0.25 = 25% from bottom → 75% from top).
+ *  Derivation: footScreenY = halfViewport - offsetY = h·(1 - ratio)
+ *              → offsetY = h·(ratio - 0.5). */
+export function footAnchorOffsetY(viewportHeight, footBottomRatio = FOOT_BOTTOM_RATIO) {
+  return -Math.round(viewportHeight * (0.5 - footBottomRatio));
+}
 
 /** Shape2D filter 0x1e0000. Coefficient 100 is distance/time damping, not milliseconds. */
 export function createCameraFilter() {
@@ -35,8 +46,9 @@ function filteredAxis(target, previous, elapsed, coefficient) {
 
 /** 51408d23: integer public coordinates, DOUBLE committed history, signed renderer milliseconds.
  * First commit snaps; probes do not initialize or commit. Retargeting never resets history.
- * Input is player feet; output is the filtered attached (0,-50) camera vector. */
-export function evaluateCameraFilter(filter, pose, time, commit = true) {
+ * Input is player feet; output is the filtered attached camera vector. `offsetY` shifts the
+ * feet before filtering (use footAnchorOffsetY to derive from viewport height). */
+export function evaluateCameraFilter(filter, pose, time, commit = true, offsetY = 0) {
   if (
     !Number.isFinite(pose?.x) ||
     !Number.isFinite(pose?.y) ||
@@ -47,7 +59,7 @@ export function evaluateCameraFilter(filter, pose, time, commit = true) {
   const clock = Math.trunc(time) | 0;
   const elapsed = (clock - filter.committedTime) | 0;
   let x = Math.trunc(pose.x),
-    y = Math.trunc(pose.y + CAMERA_TARGET_Y);
+    y = Math.trunc(pose.y + offsetY);
   if (filter.initialized) {
     x = filteredAxis(x, filter.committedX, elapsed, filter.coefficient);
     y = filteredAxis(y, filter.committedY, elapsed, filter.coefficient);

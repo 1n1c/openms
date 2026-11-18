@@ -96,6 +96,8 @@ const MODAL_WINDOWS = new Set([
   "SysOpt",
   "WorldMap",
 ]);
+// Resident HUD panels persist across ESC presses — close via their own toggle binds only.
+const RESIDENT_WINDOWS = new Set(["MiniMap", "QuestAlarm"]);
 const WINDOWS = new Set([
   "Item",
   "Equip",
@@ -1823,7 +1825,10 @@ export class GameUI {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      const last = Array.from(this.windows.keys()).pop();
+      const stack = Array.from(this.windows.keys()).filter(
+        (name) => !RESIDENT_WINDOWS.has(name),
+      );
+      const last = stack.pop();
       if (last) this.close(last);
       else if (this.chat?.state !== 1) this.chat.close();
       else this.activate("GameMenu");

@@ -14,6 +14,7 @@ import {
   createCameraFilter,
   evaluateCameraFilter,
   followCamera,
+  footAnchorOffsetY,
 } from "../rendering/camera.js";
 
 import { PlayerName } from "../character/player-name.js";
@@ -1167,7 +1168,8 @@ export class OnlineScene {
   updateCamera(now) {
     const self = this.views.get(this.selfId)?.animation;
     if (self && this.follow) {
-      evaluateCameraFilter(this.filter, self.container.position, now);
+      const offsetY = footAnchorOffsetY(this.scene.viewport.height);
+      evaluateCameraFilter(this.filter, self.container.position, now, true, offsetY);
       followCamera(
         this.scene.camera,
         this.filter,
