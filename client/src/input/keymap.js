@@ -46,7 +46,20 @@ const DEFAULT_RECORDS = [
   [63, 6, 104],
   [64, 6, 105],
   [65, 6, 106],
+  // Direction bindings (type 9): default arrow keys, freely rebindable like any other action.
+  [72, 9, 1], // ArrowUp    -> up
+  [75, 9, 2], // ArrowLeft  -> left
+  [77, 9, 3], // ArrowRight -> right
+  [80, 9, 4], // ArrowDown  -> down
 ];
+
+/** Direction binding id → semantic name. Type 9 id range 1..4. */
+export const DIRECTION_NAMES = Object.freeze({
+  1: "up",
+  2: "left",
+  3: "right",
+  4: "down",
+});
 
 export const KEY_COORDINATES = Object.freeze([
   Object.freeze({ index: 0, x: 0, y: 0 }),
@@ -121,15 +134,15 @@ export const KEY_COORDINATES = Object.freeze([
   Object.freeze({ index: 69, x: 0, y: 0 }),
   Object.freeze({ index: 70, x: 0, y: 0 }),
   Object.freeze({ index: 71, x: 548, y: 66 }),
-  Object.freeze({ index: 72, x: 0, y: 0 }),
+  Object.freeze({ index: 72, x: 548, y: 165 }), // ArrowUp — above Ctrl row
   Object.freeze({ index: 73, x: 582, y: 66 }),
   Object.freeze({ index: 74, x: 0, y: 0 }),
-  Object.freeze({ index: 75, x: 0, y: 0 }),
+  Object.freeze({ index: 75, x: 514, y: 198 }), // ArrowLeft — Ctrl row
   Object.freeze({ index: 76, x: 0, y: 0 }),
-  Object.freeze({ index: 77, x: 0, y: 0 }),
+  Object.freeze({ index: 77, x: 582, y: 198 }), // ArrowRight — Ctrl row
   Object.freeze({ index: 78, x: 0, y: 0 }),
   Object.freeze({ index: 79, x: 548, y: 99 }),
-  Object.freeze({ index: 80, x: 0, y: 0 }),
+  Object.freeze({ index: 80, x: 548, y: 198 }), // ArrowDown — Ctrl row
   Object.freeze({ index: 81, x: 582, y: 99 }),
   Object.freeze({ index: 82, x: 514, y: 66 }),
   Object.freeze({ index: 83, x: 514, y: 99 }),
@@ -292,12 +305,6 @@ const CODE_INDICES = Object.freeze({
   Numpad9: 10,
 });
 export const PHYSICAL_CODES = Object.freeze(Object.keys(CODE_INDICES));
-const DIRECTIONS = Object.freeze({
-  ArrowLeft: "left",
-  ArrowRight: "right",
-  ArrowUp: "up",
-  ArrowDown: "down",
-});
 
 export function canonicalKeyIndex(index) {
   if (!Number.isInteger(index) || index < 0 || index > 90) return -1;
@@ -323,12 +330,14 @@ export function createDefaultBindings() {
 }
 
 export function heldActionForCode(code, bindings) {
-  if (Object.hasOwn(DIRECTIONS, code)) return DIRECTIONS[code];
   const index = keyIndexForCode(code);
   if (index < 0) return null;
   const action = bindingAction(bindings.keys[index]);
   if (action === "Attack") return "attack";
   if (action === "Jump") return "jump";
+  if (action === "up" || action === "down" || action === "left" || action === "right") {
+    return action;
+  }
   return null;
 }
 
@@ -385,11 +394,21 @@ export function bindingAction(binding) {
   if (binding?.type === 6 && binding.id >= 100 && binding.id <= 106) {
     return `Expression:${EXPRESSION_NAMES[binding.id - 99]}`;
   }
+  if (binding?.type === 9) return DIRECTION_NAMES[binding.id] ?? null;
   return null;
 }
 
-export const ACTION_PALETTE = Object.freeze(
-  PALETTE_COORDINATES.map(([x, y], paletteIndex) => {
+const DIRECTION_PALETTE = Object.freeze([
+  // Last row of the palette strip — four direction entries identical in shape to
+  // other palette items except iconPath is null (direction arrows are CSS-drawn).
+  Object.freeze({ type: 9, id: 1, dir: "up",    x: 145, y: 335, name: "DirectionUp" }),
+  Object.freeze({ type: 9, id: 2, dir: "left",  x: 179, y: 335, name: "DirectionLeft" }),
+  Object.freeze({ type: 9, id: 3, dir: "right", x: 213, y: 335, name: "DirectionRight" }),
+  Object.freeze({ type: 9, id: 4, dir: "down",  x: 247, y: 335, name: "DirectionDown" }),
+]);
+
+export const ACTION_PALETTE = Object.freeze([
+  ...PALETTE_COORDINATES.map(([x, y], paletteIndex) => {
     const type = paletteIndex < 28 ? 4 : paletteIndex < 33 ? 5 : 6;
     const id =
       paletteIndex < 28
@@ -408,7 +427,15 @@ export const ACTION_PALETTE = Object.freeze(
       iconPath: `icon/${id}`,
     });
   }),
-);
+  ...DIRECTION_PALETTE.map((entry, paletteOffset) =>
+    Object.freeze({
+      ...entry,
+      paletteIndex: PALETTE_COORDINATES.length + paletteOffset,
+      index: PALETTE_COORDINATES.length + 91 + paletteOffset,
+      iconPath: null,
+    }),
+  ),
+]);
 
 const BINDABLE_USE_GROUPS = new Set([
   200, 201, 202, 205, 212, 221, 226, 227, 236, 238, 245,

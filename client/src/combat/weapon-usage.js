@@ -53,8 +53,8 @@ export function isRangedWeapon(type) {
  *  "sword" → sharp melee (sword, spear, dagger, polearm) → hit.img/sword{1,2}
  *  "mace"  → blunt + ranged (blunt, axe, bow, crossBow) → hit.img/mace{1,2}
  *  null    → other ranged/magic (use their own Skill.wz effects, skip hit.img) */
-const SWORD_TYPES = new Set([30, 31, 35, 43, 44]);
-const MACE_TYPES = new Set([32, 33, 34, 45, 46, 47]); // dagger(33)/throwingStar(47)/bow(45)/crossBow(46) → mace per original MapleStory
+const SWORD_TYPES = new Set([30, 31, 33, 40, 41, 43, 44]); // oneHandedSword(30)/oneHandedAxe(31)/dagger(33)/twoHandedAxe(40)/twoHandedSword(41)/spear(43)/polearm(44) → sword
+const MACE_TYPES = new Set([32, 36, 37, 38, 42, 45, 46, 47, 48]); // oneHandedBlunt(32)/rod(36)/oneHandedStaff(37)/twoHandedStaff(38)/twoHandedBlunt(42)/bow(45)/crossBow(46)/claw(47)/knuckle(48) → mace
 
 export function weaponHitGroup(type) {
   if (SWORD_TYPES.has(type)) return "sword";

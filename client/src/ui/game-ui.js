@@ -715,8 +715,9 @@ export class GameUI {
     return this.mountWindow(name, resource, signal);
   }
 
-  mountWindow(name, resource, signal) {
+  async mountWindow(name, resource, signal) {
     let panel = null;
+    let extras = [];
     try {
       signal.throwIfAborted();
       panel = new UISurface(this, name, resource, windowSize(name, resource));
@@ -2209,14 +2210,15 @@ export class GameUI {
       this.bindingDrag ||
       this.pressedControl ||
       !this.bindings?.canCarry(binding, sourceIndex) ||
-      !source?.entities.has(path)
+      // Direction bindings (type 9) are CSS-drawn, not sprite-backed — skip entities.has.
+      (binding.type !== 9 && !source?.entities.has(path))
     ) {
       return false;
     }
     event.preventDefault();
     this.hooks.clearInput();
     const palette =
-      sourceIndex === null && binding.type >= 4 && binding.type <= 6;
+      sourceIndex === null && binding.type >= 4 && binding.type <= 9;
     this.carryBinding(event, binding, sourceIndex, { source, path, palette });
     this.sound("DragStart");
     return true;
@@ -2233,7 +2235,7 @@ export class GameUI {
       pointerId: this.bindingClickPointer,
       pressed: true,
     };
-    this.cursor?.drag(source, path);
+    this.cursor?.drag(source, path, binding);
     this.hideTooltip();
   }
 

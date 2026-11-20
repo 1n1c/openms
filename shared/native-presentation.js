@@ -44,7 +44,7 @@ export const settingsSchema = record({
 });
 export const keyBindingsSchema = record(
   {
-    keys: array(record({ type: number(0, 8), id: u32 }), 89, 89),
+    keys: array(record({ type: number(0, 9), id: u32 }), 89, 89),
     quickSlots: array(number(0, 88), 8, 8, true),
   },
   (value) => Boolean(validateKeyBindings(value)),

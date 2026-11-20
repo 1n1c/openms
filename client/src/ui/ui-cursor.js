@@ -1,5 +1,6 @@
 import { UISurface } from "./ui-surface.js";
 import { EntityAnimation } from "../rendering/animation.js";
+import { DIRECTION_PNG_URLS } from "./ui-keyconfig.js";
 
 /** 0059a6d9 states/fallback; 004c09e3 button state4, 004dfeaf noninteractive state0. */
 export class UICursor {
@@ -15,6 +16,7 @@ export class UICursor {
     this.current = 0;
     this.fallback = 0;
     this.ghost = null;
+    this.cssGhost = null;
     this.pointerId = null;
     this.worldTarget = false;
     this.clientX = 0;
@@ -154,27 +156,51 @@ export class UICursor {
     return 4;
   }
 
-  drag(source, path) {
+  drag(source, path, binding = null) {
     this.clearGhost();
+    // Direction bindings (type 9) use user-provided PNGs — create a semi-transparent DOM ghost.
+    if (!path && binding?.type === 9) {
+      const host = this.surface.element;
+      const url = DIRECTION_PNG_URLS[binding.id] ?? DIRECTION_PNG_URLS[2];
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = "";
+      img.style.position = "absolute";
+      img.style.left = "-16px";
+      img.style.top = "-16px";
+      img.style.width = "32px";
+      img.style.height = "32px";
+      img.style.opacity = "0.5";
+      img.style.pointerEvents = "none";
+      img.style.display = "block";
+      host.appendChild(img);
+      this.cssGhost = img;
+      this.set(11);
+      return;
+    }
+    if (!path) {
+      this.set(11);
+      return;
+    }
     const entity = source.entities.get(path);
     const asset = source.assets[path];
     const resource = source.sources.get(path) || source.resource;
     this.ghost = new EntityAnimation(entity, resource.textures);
-    // Native carry constructors offset the icon layer independently of cursor origin
-    // (0083550d / 008d6409). Center the authored canvas, not its WZ anchor.
     this.ghost.setPosition(
       asset.origin.x - asset.width / 2,
       asset.origin.y - asset.height / 2,
     );
-    // 009e353d puts carry at 0x7ffffffd, below the native cursor layer.
     this.ghost.container.zIndex = -1;
-    // 0083550d and 008d6409 create the icon layer with ARGB 0x80ffffff.
     this.ghost.container.alpha = 128 / 255;
     this.surface.root.addChildAt(this.ghost.container, 0);
     this.set(11);
   }
 
   clearGhost() {
+    if (this.cssGhost) {
+      this.cssGhost.remove();
+      this.cssGhost = null;
+    }
     if (!this.ghost) return;
     this.ghost.container.destroy({ children: true });
     this.ghost = null;

@@ -11,6 +11,67 @@ import {
 } from "./ui-icons.js";
 import { bindingTooltip } from "./ui-tooltip.js";
 import { itemCount } from "../items/inventory-model.js";
+import { Sprite, Texture } from "pixi.js";
+
+/** Preload user-provided direction button PNGs. Settles long before the user opens KeyConfig. */
+export const DIRECTION_PNG_URLS = {
+  1: "/generated/atlases/Up.png",
+  2: "/generated/atlases/Left.png",
+  3: "/generated/atlases/Right.png",
+  4: "/generated/atlases/Down.png",
+};
+const DIRECTION_IMAGES = {};
+for (const [id, url] of Object.entries(DIRECTION_PNG_URLS)) {
+  const img = new Image();
+  img.decoding = "async";
+  img.src = url;
+  DIRECTION_IMAGES[id] = img;
+}
+function directionTexture(id) {
+  const img = DIRECTION_IMAGES[id];
+  if (img && img.complete && img.naturalWidth > 0) {
+    return Texture.from(img);
+  }
+  return null;
+}
+
+/**
+ * Draw a direction button icon on the PIXI root layer (same as native icons).
+ *
+ * Uses user-provided PNG images preloaded as HTMLImage elements. Renders as a
+ * PIXI Sprite so it composes with other UI artwork — the subsequent drawKeyLabel
+ * call naturally paints on top (key letter stays visible).
+ *
+ * directionId mapping: 1=up, 2=left, 3=right, 4=down
+ */
+function drawDirectionArrow(layer, x, y, directionId) {
+  const root = layer.root;
+  if (!root) return null;
+
+  const tex = directionTexture(directionId);
+  if (!tex) return null;
+
+  const sprite = new Sprite(tex);
+  sprite.x = x;
+  sprite.y = y;
+  sprite.width = 32;
+  sprite.height = 32;
+  root.addChild(sprite);
+  return { container: sprite };
+}
+
+/** CSS fallback chevron styles for cursor ghost and when native sprites unavailable. */
+export function directionChevronBorder(directionId) {
+  const bodyColor = "rgb(190,204,204)";
+  const edge = "1px solid transparent";
+  switch (directionId) {
+    case 1:  return { outline: { borderLeft: edge, borderRight: edge, borderBottom: `12px solid #fff` }, body: { borderLeft: edge, borderRight: edge, borderBottom: `10px solid ${bodyColor}` } };
+    case 3:  return { outline: { borderTop: edge, borderBottom: edge, borderLeft: `12px solid #fff` },    body: { borderTop: edge, borderBottom: edge, borderLeft: `10px solid ${bodyColor}` } };
+    case 4:  return { outline: { borderLeft: edge, borderRight: edge, borderTop: `12px solid #fff` },     body: { borderLeft: edge, borderRight: edge, borderTop: `10px solid ${bodyColor}` } };
+    case 2:
+    default: return { outline: { borderTop: edge, borderBottom: edge, borderRight: `12px solid #fff` },   body: { borderTop: edge, borderBottom: edge, borderRight: `10px solid ${bodyColor}` } };
+  }
+}
 
 export function layoutKeys(panel) {
   const bindings = panel.owner.bindings;
@@ -89,6 +150,8 @@ export function refreshKeys(panel) {
 
 function drawPalette(panel, layer, active) {
   for (const action of ACTION_PALETTE) {
+    // Hide any palette item whose binding is already assigned to a physical key.
+    // This is identical for every type (4/5/6 window/item/skill AND 9 direction).
     if (
       active.keys.some(
         (binding) => binding.type === action.type && binding.id === action.id,
@@ -96,8 +159,14 @@ function drawPalette(panel, layer, active) {
     ) {
       continue;
     }
-    const path = `KeyConfig/icon/${action.id}`;
-    layer.image(path, action.x, action.y);
+    let path;
+    if (action.type === 9) {
+      drawDirectionArrow(layer, action.x, action.y, action.id);
+      path = null;
+    } else {
+      path = `KeyConfig/icon/${action.id}`;
+      layer.image(path, action.x, action.y);
+    }
     const rect = { x: action.x, y: action.y, width: 32, height: 32 };
     layer.hit(
       action.name || "Original action",
@@ -187,25 +256,38 @@ function drawBoundIcon(icons, entry) {
 function drawKey(layer, panel, key, active) {
   const index = canonicalKeyIndex(key.index);
   const binding = active.keys[index];
-  const path = `KeyConfig/icon/${binding.id}`;
-  if (binding.type >= 4 && binding.type <= 6) layer.image(path, key.x, key.y);
-  if (binding.type === 0 || (binding.type >= 4 && binding.type <= 6)) {
+
+  // Draw bound action icon. Type 4-6 use native KeyConfig icons;
+  // type 9 (direction) uses a rotated CSS-drawn arrow.
+  if (binding.type >= 4 && binding.type <= 6) {
+    const path = `KeyConfig/icon/${binding.id}`;
+    layer.image(path, key.x, key.y);
+  } else if (binding.type === 9) {
+    drawDirectionArrow(layer, key.x, key.y, binding.id);
+  }
+
+  if (binding.type === 0 || (binding.type >= 4 && binding.type <= 9)) {
     drawKeyLabel(layer, key.index, key.x, key.y);
   }
   const action = ACTION_PALETTE.find(
     (entry) => entry.type === binding.type && entry.id === binding.id,
   );
+  const actionName = action?.name ?? (binding.type === 9 ?
+    { 1: "DirectionUp", 2: "DirectionLeft", 3: "DirectionRight", 4: "DirectionDown" }[binding.id]
+    : null);
   const rect = { x: key.x, y: key.y, width: 32, height: 32 };
   const button = layer.hit(
-    action?.name || (binding.type ? "Assigned key" : "Unassigned key"),
+    actionName || (binding.type ? "Assigned key" : "Unassigned key"),
     rect,
     {
       pointerdown: (event) => {
         panel.selectedKey = index;
-        if (binding.type >= 4 && binding.type <= 6) {
+        if (binding.type >= 4 && binding.type <= 9) {
+          const dragPath =
+            binding.type === 9 ? null : `KeyConfig/icon/${binding.id}`;
           panel.owner.beginBindingDrag(event, binding, index, {
             source: layer,
-            path,
+            path: dragPath,
           });
         }
       },
@@ -223,8 +305,14 @@ function drawKey(layer, panel, key, active) {
       tooltip: () => ({
         ...bindingTooltip(panel.owner, binding, "Keyboard assignment"),
         source:
-          binding.type >= 4 && binding.type <= 6
-            ? { surface: layer, path }
+          binding.type >= 4 && binding.type <= 9
+            ? {
+                surface: layer,
+                path:
+                  binding.type === 9
+                    ? null
+                    : `KeyConfig/icon/${binding.id}`,
+              }
             : null,
       }),
     },

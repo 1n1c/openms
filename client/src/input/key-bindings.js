@@ -28,6 +28,22 @@ function sameMap(a, b) {
   return true;
 }
 
+/**
+ * Older profiles never had direction bindings (type 9). New installs get them
+ * via DEFAULT_RECORDS, but existing profiles need a migration path so arrow
+ * keys stay bound after the feature lands. Only fills slots the profile left
+ * as {type:0, id:0}; any explicit user assignment is preserved.
+ */
+function mergeDirectionDefaults(bindings) {
+  const defaults = createDefaultBindings();
+  for (let index = 0; index < KEY_COUNT; index++) {
+    if (bindings.keys[index].type === 0 && defaults.keys[index].type === 9) {
+      bindings.keys[index] = defaults.keys[index];
+    }
+  }
+  return bindings;
+}
+
 function itemType(type) {
   return type === 2 || type === 3 || type === 7;
 }
@@ -49,7 +65,10 @@ export class KeyBindings {
     this.store = store;
     this.catalog = catalog;
     this.hooks = hooks;
-    this.active = structuredClone(store.profile.keyBindings);
+    // First-load migration: merge direction defaults only here and in _storeChanged.
+    // We deliberately do NOT merge in beginEdit/cancel — those operate on whatever the
+    // profile actually contains (including a deliberate CLEAR ALL or save of an empty map).
+    this.active = mergeDirectionDefaults(structuredClone(store.profile.keyBindings));
     this.committedReference = store.profile.keyBindings;
     this.editing = false;
     this.saving = false;
@@ -75,7 +94,7 @@ export class KeyBindings {
     if (!committed || committed === this.committedReference) return;
     this.committedReference = committed;
     if (!this.editing && !sameMap(this.active, committed)) {
-      this.active = structuredClone(committed);
+      this.active = mergeDirectionDefaults(structuredClone(committed));
     }
     this._notify();
   }
@@ -225,6 +244,7 @@ export class KeyBindings {
   beginEdit() {
     if (this.destroyed || this.saving) return false;
     if (this.editing) return true;
+    // No merge here — show the profile's real state, including a deliberate CLEAR ALL.
     this.active = structuredClone(this.store.profile.keyBindings);
     this.editing = true;
     this._notify();
@@ -248,7 +268,7 @@ export class KeyBindings {
     ) {
       return false;
     }
-    if (binding.type >= 4 && binding.type <= 6) {
+    if (binding.type >= 4 && binding.type <= 9) {
       return ACTION_PALETTE.some((entry) => sameBinding(entry, binding));
     }
     if (binding.type === 1) return this._learned(binding.id);
@@ -417,6 +437,7 @@ export class KeyBindings {
 
   cancel() {
     if (!this._canEdit()) return false;
+    // No merge here — restore the committed state as-is (may include deliberate CLEAR ALL).
     this.active = structuredClone(this.store.profile.keyBindings);
     this.editing = false;
     this._notify();

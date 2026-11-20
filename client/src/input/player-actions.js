@@ -98,7 +98,7 @@ function validateAssignment(command) {
   if (
     !Number.isInteger(command.binding.type) ||
     command.binding.type < 1 ||
-    command.binding.type > 8 ||
+    command.binding.type > 9 ||
     !Number.isSafeInteger(command.binding.id) ||
     command.binding.id < 0
   ) {
@@ -263,7 +263,7 @@ function synchronize(context) {
   context.semanticCodes.fill(null);
 }
 
-/** Resolve semantic actions against the current live draft, with fixed native arrow directions. */
+/** Resolve semantic actions against the current live draft bindings. */
 function actionCode(context, systems, command) {
   synchronize(context);
   const index = ACTIONS.indexOf(command.action);

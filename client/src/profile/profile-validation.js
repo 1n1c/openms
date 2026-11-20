@@ -433,8 +433,11 @@ export function validateKeyBindings(value) {
     keys(binding, ["type", "id"], "functional key");
     integer(binding.type, 0, "functional key type");
     integer(binding.id, 0, "functional key id");
-    if (binding.type > 8 || binding.id > 0xffffffff) {
+    if (binding.type > 9 || binding.id > 0xffffffff) {
       invalid("packed functional key");
+    }
+    if (binding.type === 9 && (binding.id < 1 || binding.id > 4)) {
+      invalid("direction binding id must be 1..4");
     }
   }
   validateQuickSlots(value.quickSlots);
