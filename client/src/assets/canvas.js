@@ -74,21 +74,65 @@ function canvasLayout(canvas) {
     expected,
   };
 }
-/** Inflate exactly the validated stored-pixel size, retaining sync-flush support. */
-function inflatePixels(payload, expected) {
+/** Inflate exactly the validated stored-pixel size, retaining sync-flush support.
+ *
+ * Tries multiple strategies for resilience against non-standard WZ editors:
+ *   1. zlib stream (with optional sync-flush trailer)
+ *   2. raw deflate (no zlib wrapper) — Node supports negative windowBits; Bun catches here.
+ */
+function inflatePixels(payload, expected, tag = "?") {
   const compressed = compressedBytes(payload);
-  // Original streams finish a sync-flushed segment, not necessarily a zlib end trailer.
+  const isZlib =
+    compressed.length >= 2 &&
+    (compressed[0] & 15) === 8 &&
+    ((compressed[0] << 8) + compressed[1]) % 31 === 0;
   const syncFlushed =
     compressed.length >= 4 &&
     compressed.subarray(-4).equals(SYNC_FLUSH_TRAILER);
-  const raw = inflateSync(compressed, {
-    maxOutputLength: expected,
-    finishFlush: syncFlushed ? constants.Z_SYNC_FLUSH : constants.Z_FINISH,
-  });
-  if (raw.length !== expected) {
-    throw new Error(`Canvas inflated length ${raw.length} != ${expected}`);
+
+  // Strategy A: zlib stream
+  if (isZlib) {
+    try {
+      const raw = inflateSync(compressed, {
+        maxOutputLength: expected,
+        finishFlush: syncFlushed ? constants.Z_SYNC_FLUSH : constants.Z_FINISH,
+      });
+      if (raw.length === expected) return raw;
+    } catch (e) {
+      // fall through
+    }
   }
-  return raw;
+
+  // Strategy B: raw deflate (no zlib wrapper). Node accepts negative windowBits.
+  try {
+    const rawTry = inflateSync(compressed, {
+      maxOutputLength: expected,
+      finishFlush: constants.Z_FINISH,
+      // @ts-expect-error Bun may reject negative windowBits — caught below
+      windowBits: -15,
+    });
+    if (rawTry.length === expected) return rawTry;
+  } catch {
+    // fall through
+  }
+
+  // Strategy C: zlib with Z_SYNC_FLUSH regardless
+  if (isZlib) {
+    try {
+      const sync = inflateSync(compressed, {
+        maxOutputLength: expected,
+        finishFlush: constants.Z_SYNC_FLUSH,
+      });
+      if (sync.length === expected) return sync;
+    } catch {
+      // fall through
+    }
+  }
+
+  throw new Error(
+    `Canvas inflate failed for ${tag}: payload=${payload.length}B compressed=${compressed.length}B ` +
+      `isZlib=${isZlib} expected=${expected}`,
+  );
 }
 /** Expand one stored pixel, clipping scaled and DXT edge blocks to the canvas. */
 function writePixel(output, sx, sy, color) {

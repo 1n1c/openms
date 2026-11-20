@@ -11,56 +11,39 @@ import {
 } from "./ui-icons.js";
 import { bindingTooltip } from "./ui-tooltip.js";
 import { itemCount } from "../items/inventory-model.js";
-import { Sprite, Texture } from "pixi.js";
-
-/** Preload user-provided direction button PNGs. Settles long before the user opens KeyConfig. */
-export const DIRECTION_PNG_URLS = {
-  1: "/generated/atlases/Up.png",
-  2: "/generated/atlases/Left.png",
-  3: "/generated/atlases/Right.png",
-  4: "/generated/atlases/Down.png",
-};
-const DIRECTION_IMAGES = {};
-for (const [id, url] of Object.entries(DIRECTION_PNG_URLS)) {
-  const img = new Image();
-  img.decoding = "async";
-  img.src = url;
-  DIRECTION_IMAGES[id] = img;
-}
-function directionTexture(id) {
-  const img = DIRECTION_IMAGES[id];
-  if (img && img.complete && img.naturalWidth > 0) {
-    return Texture.from(img);
-  }
-  return null;
-}
 
 /**
- * Draw a direction button icon on the PIXI root layer (same as native icons).
+ * Map direction binding id (1=up, 2=left, 3=right, 4=down) to the bundle entity path.
  *
- * Uses user-provided PNG images preloaded as HTMLImage elements. Renders as a
- * PIXI Sprite so it composes with other UI artwork — the subsequent drawKeyLabel
- * call naturally paints on top (key letter stays visible).
- *
- * directionId mapping: 1=up, 2=left, 3=right, 4=down
+ * After re-extracting UI.wz with the user's added icon frames:
+ *   UI/UIWindow.img/KeyConfig/icon/55 → KeyConfig/icon/55 (up)
+ *   UI/UIWindow.img/KeyConfig/icon/56 → KeyConfig/icon/56 (left)
+ *   UI/UIWindow.img/KeyConfig/icon/57 → KeyConfig/icon/57 (down)
+ *   UI/UIWindow.img/KeyConfig/icon/58 → KeyConfig/icon/58 (right)
+ */
+export const DIRECTION_BUNDLE_PATHS = {
+  1: "KeyConfig/icon/55", // up
+  2: "KeyConfig/icon/56", // left
+  3: "KeyConfig/icon/58", // right
+  4: "KeyConfig/icon/57", // down
+};
+
+/**
+ * Draw a direction button icon using the native KeyConfig bundle entity.
+ * Returns null if the bundle entity is not present (pre-reextract state).
+ * The slot remains interactive — hit targets, drag, palette entry, label all work.
  */
 function drawDirectionArrow(layer, x, y, directionId) {
-  const root = layer.root;
-  if (!root) return null;
-
-  const tex = directionTexture(directionId);
-  if (!tex) return null;
-
-  const sprite = new Sprite(tex);
-  sprite.x = x;
-  sprite.y = y;
-  sprite.width = 32;
-  sprite.height = 32;
-  root.addChild(sprite);
-  return { container: sprite };
+  const path = DIRECTION_BUNDLE_PATHS[directionId];
+  if (!path || !layer.entities.has(path)) return null;
+  try {
+    return layer.image(path, x, y);
+  } catch {
+    return null;
+  }
 }
 
-/** CSS fallback chevron styles for cursor ghost and when native sprites unavailable. */
+/** CSS chevron styles for cursor ghost and when bundle sprites unavailable. */
 export function directionChevronBorder(directionId) {
   const bodyColor = "rgb(190,204,204)";
   const edge = "1px solid transparent";
@@ -162,7 +145,7 @@ function drawPalette(panel, layer, active) {
     let path;
     if (action.type === 9) {
       drawDirectionArrow(layer, action.x, action.y, action.id);
-      path = null;
+      path = DIRECTION_BUNDLE_PATHS[action.id] ?? null;
     } else {
       path = `KeyConfig/icon/${action.id}`;
       layer.image(path, action.x, action.y);
@@ -284,7 +267,9 @@ function drawKey(layer, panel, key, active) {
         panel.selectedKey = index;
         if (binding.type >= 4 && binding.type <= 9) {
           const dragPath =
-            binding.type === 9 ? null : `KeyConfig/icon/${binding.id}`;
+            binding.type === 9
+              ? DIRECTION_BUNDLE_PATHS[binding.id] ?? null
+              : `KeyConfig/icon/${binding.id}`;
           panel.owner.beginBindingDrag(event, binding, index, {
             source: layer,
             path: dragPath,
@@ -456,7 +441,7 @@ export function keyAtPoint(panel, point) {
     if (inKeyCell(x, y, key.x, key.y)) return canonicalKeyIndex(key.index);
   }
   for (let cell = 0; cell < 54; cell++) {
-    const left = 9 + 34 * (cell % 18),
+    const left = 8 + 34 * (cell % 18),
       top = 267 + 34 * Math.floor(cell / 18);
     if (inKeyCell(x, y, left, top)) return 91 + cell;
   }

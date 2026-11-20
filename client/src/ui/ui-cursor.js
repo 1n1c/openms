@@ -1,6 +1,5 @@
 import { UISurface } from "./ui-surface.js";
 import { EntityAnimation } from "../rendering/animation.js";
-import { DIRECTION_PNG_URLS } from "./ui-keyconfig.js";
 
 /** 0059a6d9 states/fallback; 004c09e3 button state4, 004dfeaf noninteractive state0. */
 export class UICursor {
@@ -158,23 +157,9 @@ export class UICursor {
 
   drag(source, path, binding = null) {
     this.clearGhost();
-    // Direction bindings (type 9) use user-provided PNGs — create a semi-transparent DOM ghost.
-    if (!path && binding?.type === 9) {
-      const host = this.surface.element;
-      const url = DIRECTION_PNG_URLS[binding.id] ?? DIRECTION_PNG_URLS[2];
-      const img = document.createElement("img");
-      img.src = url;
-      img.alt = "";
-      img.style.position = "absolute";
-      img.style.left = "-16px";
-      img.style.top = "-16px";
-      img.style.width = "32px";
-      img.style.height = "32px";
-      img.style.opacity = "0.5";
-      img.style.pointerEvents = "none";
-      img.style.display = "block";
-      host.appendChild(img);
-      this.cssGhost = img;
+    // Direction bindings (type 9): if bundle entity is missing (pre-reextract),
+    // proceed with the drag but show no visual ghost.
+    if (binding?.type === 9 && (!path || !source.entities.has(path))) {
       this.set(11);
       return;
     }
