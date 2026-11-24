@@ -203,7 +203,7 @@ test("skill attacks, magic and summons share the standard range and per-hit crit
   });
   // Mage with staff: WATK=10, so physical swing damage is tiny.
   // But { mad: 200 } marks this as a magic skill → uses MAD=100 from stats.
-  expect(damage.generate(BASIC, { mad: 200 }, target(), ctx)).toBe(333);
+  expect(damage.generate(BASIC, { mad: 200 }, target(), ctx)).toBe(363);
   expect(damage.critical).toBe(true);
 });
 

@@ -115,14 +115,17 @@ export function actualDamageMaximum(stats, use = null, attackType = "physical") 
       ? Math.ceil((1.43 * (stats.str * 4 + stats.dex)) / 100)
       : 0;
   }
+  // v83 magic SKILL formula: ceil((4*INT + LUK) * MAD / 100)
+  // — no weapon multiplier (wands/staves do not participate).
+  if (attackType === "magic") {
+    const combatStat = stats.int * 4 + stats.luk;
+    return Math.ceil((combatStat * stats.mad) / 100);
+  }
   const { mainStat, secondaryStat } = primarySecondaryStat(stats);
   const wm = weaponMultiplier(stats.weaponType, stats.job);
-  const watk =
-    attackType === "magic"
-      ? stats.mad
-      : use
-        ? stats.padWithoutProjectile + use.projectilePAD
-        : stats.pad;
+  const watk = use
+    ? stats.padWithoutProjectile + use.projectilePAD
+    : stats.pad;
   const raw = wm * mainStat + secondaryStat;
   const result = Math.ceil((raw * watk) / 100);
   if (!Number.isSafeInteger(result) || result < 0) {
@@ -138,16 +141,26 @@ export function actualDamageMaximum(stats, use = null, attackType = "physical") 
  *   ceil((WM × mainStat × mastery × 0.9 + secondaryStat) × WATK / 100)
  * Reference: RoyalMs MapleMaths, cosmic CharStats close_totalstats().
  */
-export function actualDamageMinimum(stats, maximum) {
+export function actualDamageMinimum(stats, maximum, use = null, attackType = "physical") {
   if (stats.weaponType === 0) {
     return jobFamily(stats.job) === 5
       ? Math.ceil((1.43 * (stats.str * 4 + stats.dex)) / 100)
       : 0;
   }
+  const masteryFraction = combatMasteryPercent(stats) / 100; // 25 → 0.25
+  const watk =
+    attackType === "magic"
+      ? stats.mad
+      : use
+        ? stats.padWithoutProjectile + use.projectilePAD
+        : stats.pad;
+  // v83 magic minimum: ceil((4*INT * 0.9 * masteryFraction + LUK) * MAD / 100)
+  if (attackType === "magic") {
+    const primaryWithMastery = stats.int * 4 * 0.9 * masteryFraction;
+    return Math.ceil((primaryWithMastery + stats.luk) * watk / 100);
+  }
   const { mainStat, secondaryStat } = primarySecondaryStat(stats);
   const wm = weaponMultiplier(stats.weaponType, stats.job);
-  const masteryFraction = combatMasteryPercent(stats) / 100; // 25 → 0.25
-  const watk = stats.pad;
   // v83 CharStats close_totalstats() — max and min share the same WATK/100 multiplier.
   // Mastery only shrinks the primary-stat portion (×0.9 × mastery), not the whole range.
   const primaryWithMastery = wm * mainStat * 0.9 * masteryFraction;

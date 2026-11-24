@@ -131,6 +131,17 @@ export class LocalCombat {
     record.release = weaponActionRelease(action, record.duration);
     this.records.set(identity, record);
     this.active = record;
+    // Magic/heal skills share melee weapon action names (e.g. swingO1) via
+    // skill-action-rules fallback. Tell tryPlayAfterimage to skip the weapon
+    // afterimage for this pose — the skill provides its own spell visuals.
+    if (
+      record.spec &&
+      (record.spec.kind === "magic" ||
+        record.spec.magic ||
+        record.spec.kind === "heal")
+    ) {
+      this.owner.scene.actor._skipAfterimageOnce = true;
+    }
     this.owner.scene.actor.setAction(record.action, "once", true);
     if (record.sfx) {
       // Delay sound to beat/release time — matches sdlMS load_sfx() which

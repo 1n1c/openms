@@ -144,6 +144,9 @@ export class PhysicalDamage {
 
   weaponDamage(stats, use, attackType = "physical") {
     const maximum = actualDamageMaximum(stats, use, attackType);
-    return this.roll(actualDamageMinimum(stats, maximum), maximum);
+    return this.roll(
+      actualDamageMinimum(stats, maximum, use, attackType),
+      maximum,
+    );
   }
 }

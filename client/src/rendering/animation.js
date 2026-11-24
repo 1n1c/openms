@@ -396,6 +396,15 @@ export class EntityAnimation {
   tryPlayAfterimage() {
     this._pendingAfterimageSpawns = null;
 
+    // One-shot skip for magic/heal skill poses. These reuse melee action names
+    // (e.g. swingO1) as their casting animation via skill-action-rules fallback,
+    // but they do not carry melee weapon afterimage data. The mark is set in
+    // LocalCombat.begin() just before the direct setAction() call.
+    if (this._skipAfterimageOnce) {
+      this._skipAfterimageOnce = false;
+      return;
+    }
+
     if (this.kind !== "character") return;
     const action = this.action;
     const ATTACK_PREFIXES = ["swing", "stab", "shoot", "throw", "hit", "attack", "proneStab"];

@@ -15,6 +15,10 @@ function togglePetEquipment(panel) {
   if (panel.petEquipment) {
     panel.petEquipment.destroy();
     panel.petEquipment = null;
+    panel.width = panel.baseWidth;
+    panel.height = panel.baseHeight;
+    panel.element.style.width = `${panel.width}px`;
+    panel.element.style.height = `${panel.height}px`;
   } else {
     const child = panel.layer("Pet equipment");
     child.width = 177;
@@ -35,6 +39,12 @@ function togglePetEquipment(panel) {
       },
     );
     panel.petEquipment = child;
+    const neededWidth = Math.max(panel.baseWidth, child.x + child.width);
+    const neededHeight = Math.max(panel.baseHeight, child.y + child.height);
+    panel.width = neededWidth;
+    panel.height = neededHeight;
+    panel.element.style.width = `${neededWidth}px`;
+    panel.element.style.height = `${neededHeight}px`;
   }
   panel.petShow.setVisible(!panel.petEquipment);
   panel.petHide.setVisible(Boolean(panel.petEquipment));

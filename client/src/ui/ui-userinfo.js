@@ -208,6 +208,10 @@ function toggleAttachment(panel, kind) {
   previous?.layer.destroy();
   panel.userInfoAttachment = null;
   if (previous?.kind === kind) {
+    panel.width = panel.baseWidth;
+    panel.height = panel.baseHeight;
+    panel.element.style.width = `${panel.width}px`;
+    panel.element.style.height = `${panel.height}px`;
     panel.owner.positionWindow(panel, panel.x, panel.y);
     panel.renderArtwork();
     return;
@@ -221,6 +225,12 @@ function toggleAttachment(panel, kind) {
   layer.element.style.height = "162px";
   // 00900dec attaches either child at parent.x +270 and parent.y.
   layer.position(270, 0);
+  const neededWidth = Math.max(panel.baseWidth, layer.x + layer.width);
+  const neededHeight = Math.max(panel.baseHeight, layer.y + layer.height);
+  panel.width = neededWidth;
+  panel.height = neededHeight;
+  panel.element.style.width = `${neededWidth}px`;
+  panel.element.style.height = `${neededHeight}px`;
   const state = { kind, layer, scrollbar: null, signature: null };
   panel.userInfoAttachment = state;
   try {

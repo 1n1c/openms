@@ -90,6 +90,11 @@ function toggleStatDetail(panel) {
   if (panel.statDetail) {
     panel.statDetail.destroy();
     panel.statDetail = null;
+    panel.width = panel.baseWidth;
+    panel.height = panel.baseHeight;
+    panel.element.style.width = `${panel.width}px`;
+    panel.element.style.height = `${panel.height}px`;
+    panel.owner.positionWindow(panel, panel.x, panel.y);
     panel.renderArtwork();
     return;
   }
@@ -100,6 +105,12 @@ function toggleStatDetail(panel) {
   detail.element.style.width = "177px";
   detail.element.style.height = "203px";
   detail.position(170, 144);
+  const neededWidth = Math.max(panel.baseWidth, detail.x + detail.width);
+  const neededHeight = Math.max(panel.baseHeight, detail.y + detail.height);
+  panel.width = neededWidth;
+  panel.height = neededHeight;
+  panel.element.style.width = `${neededWidth}px`;
+  panel.element.style.height = `${neededHeight}px`;
   detail.image("Stat/backgrnd2", 0, 0);
   detail.button("BtHide", 155, 182, {
     label: "Close detailed statistics",

@@ -78,6 +78,15 @@ export class LocalHits {
     const spec = record.spec;
     if (spec?.kind === "charge") return;
     const ray = Boolean(record.projectile);
+    // Magic/heal skills carry swingO1 as their fallback melee action via
+    // skill-action-rules, but swingO1 has a melee hitbox. Without a projectile
+    // (ray=false) we would fall through to the melee rectangle path and
+    // register spurious local hits during casting. Skip unless the skill
+    // has a visual projectile — local hits for magic otherwise come from
+    // server projectile/beam/splash events only.
+    const magic =
+      spec?.kind === "magic" || spec?.kind === "heal" || spec?.magic;
+    if (magic && !ray) return;
     if (!ray && !rectangle) return;
     record.hitScheduled = true;
     record.hits = this;

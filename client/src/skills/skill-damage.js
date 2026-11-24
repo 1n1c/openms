@@ -10,6 +10,7 @@ import {
   monsterDefenseMultiplier,
 } from "../../../shared/combat-formulas.js";
 import { skillNumber } from "./skill-costs.js";
+import { COMBAT_SKILLS } from "./skill-combat-rules.js";
 import {
   elementalEffectiveness,
   hasMobStatus,
@@ -78,7 +79,11 @@ export class SkillDamage {
   /** All normal attacks, skills, and character summons use the same modern range. */
   generate(skill, info, mob, context) {
     const target = mob.skillStatus.projected;
-    const magic = skillNumber(info.mad) > 0 || skill.id === 2301002;
+    const spec = COMBAT_SKILLS.get(skill.id);
+    const magic =
+      skillNumber(info.mad) > 0 ||
+      skill.id === 2301002 ||
+      spec?.kind === "magic";
     this.critical = false;
     if (
       target.invincible ||
@@ -150,8 +155,19 @@ export class SkillDamage {
   dot(skill, info, target, context) {
     if (target.invincible || target.magicImmune) return 0;
     const percent = skillNumber(info.dot, skillDamagePercent(skill, info));
+    const spec = COMBAT_SKILLS.get(skill.id);
+    const dotMagic =
+      skillNumber(info.mad) > 0 ||
+      skill.id === 2301002 ||
+      spec?.kind === "magic";
     let damage =
-      (actualDamageMaximum(context.stats, context.use) * percent) / 100;
+      (actualDamageMaximum(
+        context.stats,
+        context.use,
+        dotMagic ? "magic" : "physical",
+      ) *
+        percent) /
+      100;
     const ignore = combineIgnoreDefense(
       context.stats.ignoreResistancePercent ?? 0,
       context.temporary?.elementalReset ?? 0,

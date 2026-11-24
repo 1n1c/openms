@@ -8,7 +8,14 @@ import { SkillResources } from "../skills/skill-resources.js";
 /** Original ray range and ball branch; persistent damage and ammunition are never predicted. */
 export function projectilePreview(owner, combat, skillUse = {}, use = null) {
   const { id, skill, info, spec } = skillUse;
-  const descriptor = ballDescriptor(owner, id, skill);
+  let descriptor = ballDescriptor(owner, id, skill);
+  // Magic skills carry their own ball visual via server skill.visual events
+  // (authoritativeFlight). Client-side preview would pick a different target
+  // than the server → V-shaped correction artifact under slow trajectory
+  // convergence. Force null so magic balls are pure server-driven.
+  if (spec?.kind === "magic" || spec?.kind === "heal" || spec?.magic) {
+    descriptor = null;
+  }
   if (!use?.ranged && !spec?.projectile && !descriptor) return null;
   const templateId = projectileTemplate(owner, combat, spec, use);
   if (!descriptor && !templateId) return null;

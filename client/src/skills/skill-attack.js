@@ -738,8 +738,16 @@ export class SkillAttack {
     shot.facing = origin.facing;
     shot.onHit = record.spec ? this.onHit : this.field.hooks.onSkillHit;
     shot.hit.skillId = record.skill.id;
-    shot.hit.knockbackChance = 0;
-    shot.hit.allowKnockback = false; // 技能 projectile 也不触发 mob knockback
+    // Projectile hit knockback: magic skills knock back 100% (v83 rule),
+    // other ranged projectiles keep the original 0 chance.
+    if (record.spec?.kind === "magic" || record.spec?.kind === "heal" || record.spec?.magic) {
+      shot.hit.knockbackChance = 100;
+      shot.hit.allowKnockback = true;
+      shot.hit.strongKnockbackChance = 0;
+    } else {
+      shot.hit.knockbackChance = 0;
+      shot.hit.allowKnockback = false;
+    }
     // Tie optional client telemetry to this exact attack.
     shot.hit.reportId = shot.feedbackId ?? shot.inputSeq ?? null;
     shot.projectileId = this.use.projectileId;

@@ -15,6 +15,8 @@ export class UISurface {
     this.resource = resource;
     this.width = size[0];
     this.height = size[1];
+    this.baseWidth = size[0];
+    this.baseHeight = size[1];
     this.root = new Container({ label: `ui:${name}` });
     this.element = document.createElement("section");
     this.element.className = "maple-ui-panel";
