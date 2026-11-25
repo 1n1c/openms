@@ -82,6 +82,7 @@ export class OnlineUI {
     this.pending = 0;
     this.blockingPending = 0;
     this.nextCast = null;
+    this._wasStaleActive = false;
     this.operationIdle = null;
     this.destroyed = false;
     this.store = new NativeProfileSource(this);
@@ -1238,15 +1239,15 @@ export class OnlineUI {
         this.cast(next.skillId);
       }
     }
-    // Held auto-continue: if the player is still holding a skill key and the
-    // previous cast window has fully closed, fire another cast without
-    // requiring a fresh keyDown. browser auto-repeat is suppressed above
-    // (game-ui.js !event.repeat gate) and heldSkills blocks repeat activateCode
-    // calls (key-bindings.js), so the tap-based path would only cast once.
-    // Held auto-continue bridges that gap for non-channel skills.
-    if (!this.localCombat.staleActive()) {
+    // Held auto-continue: fires exactly once, on the falling edge of
+    // staleActive() — i.e. the frame after the previous cast window fully
+    // closed. Without this guard, every idle frame while the key is held
+    // would spam cast() before the server round-trip had a chance to push
+    // phase back to "attack", producing multiple visual balls for one hold.
+    const nowStale = this.localCombat.staleActive();
+    if (this._wasStaleActive && !nowStale) {
       const held = this.bindings?.heldSkills;
-      if (held) {
+      if (held && !this.blocked()) {
         for (let i = 0; i < held.length; i++) {
           const id = held[i];
           if (id && id !== this.nextCast?.skillId) {
@@ -1256,6 +1257,7 @@ export class OnlineUI {
         }
       }
     }
+    this._wasStaleActive = nowStale;
   }
   draw(elapsedMs) {
     this.flushNextCast();
