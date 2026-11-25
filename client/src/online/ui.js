@@ -561,18 +561,22 @@ export class OnlineUI {
   }
   cast(skillId) {
     if (this.blocked()) return false;
-    const current = this.localCombat?.current();
-    if (current) {
+    const stale = this.localCombat?.staleActive();
+    if (stale) {
       if (
         this.catalog.ui.skills[skillId]?.classification.activation === "channel"
       ) {
         return false;
       }
-      const now = performance.now();
-      if (current.duration - (now - current.started) > 200) return false;
+      // staleActive gates both animation duration and server phase. While
+      // staleActive() holds we must NOT emit a new skill.cast command — the
+      // server is still processing the previous cast (magic ball in flight)
+      // and a rapid re-press would produce duplicate visuals. We accept one
+      // queued press within the final 200ms window so a held key transitions
+      // seamlessly into the next cast.
       this.nextCast = {
         skillId,
-        expires: now + 200,
+        expires: performance.now() + 200,
         epoch: this.state.fieldEpoch,
       };
       return true;
@@ -1222,16 +1226,35 @@ export class OnlineUI {
   }
   flushNextCast() {
     const next = this.nextCast;
-    if (!next) return;
-    if (
-      this.blocked() ||
-      next.epoch !== this.state.fieldEpoch ||
-      performance.now() > next.expires
-    ) {
-      this.nextCast = null;
-    } else if (!this.localCombat.current()) {
-      this.nextCast = null;
-      this.cast(next.skillId);
+    if (next) {
+      if (
+        this.blocked() ||
+        next.epoch !== this.state.fieldEpoch ||
+        performance.now() > next.expires
+      ) {
+        this.nextCast = null;
+      } else if (!this.localCombat.staleActive()) {
+        this.nextCast = null;
+        this.cast(next.skillId);
+      }
+    }
+    // Held auto-continue: if the player is still holding a skill key and the
+    // previous cast window has fully closed, fire another cast without
+    // requiring a fresh keyDown. browser auto-repeat is suppressed above
+    // (game-ui.js !event.repeat gate) and heldSkills blocks repeat activateCode
+    // calls (key-bindings.js), so the tap-based path would only cast once.
+    // Held auto-continue bridges that gap for non-channel skills.
+    if (!this.localCombat.staleActive()) {
+      const held = this.bindings?.heldSkills;
+      if (held) {
+        for (let i = 0; i < held.length; i++) {
+          const id = held[i];
+          if (id && id !== this.nextCast?.skillId) {
+            this.cast(id);
+            break;
+          }
+        }
+      }
     }
   }
   draw(elapsedMs) {

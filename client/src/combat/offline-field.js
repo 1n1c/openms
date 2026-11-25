@@ -329,6 +329,15 @@ export class OfflineField {
       (this.phase === "attack" || this.phase === "cast") &&
       this.phaseMs >= this.attackDurationMs
     ) {
+      // Phase stays non-idle until every in-flight projectile has landed,
+      // so a rapid re-press cannot be admitted while the previous shot is
+      // still physically alive. SkillAttack.step() resolves shots on every
+      // tick before this runs, so `active` flags always reflect the current
+      // physics frame — no buffer, no clamp, no magic numbers.
+      const hasActiveProjectiles =
+        this.projectiles.some((p) => p.active) ||
+        this.skillCombat.shots.some((s) => s.active);
+      if (hasActiveProjectiles) return;
       this.phase = "idle";
       if (this.attackSkill && this.skillCombat.beginFinal()) return;
     }

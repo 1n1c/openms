@@ -1983,6 +1983,12 @@ export class GameUI {
       return;
     }
     this.focusPointerTarget(event);
+    for (const panel of this.windows.values()) {
+      if (panel.element.contains(event.target)) {
+        this.front(panel);
+        break;
+      }
+    }
   }
 
   /** Native prose/buttons keep gameplay focus; real edit controls retain browser selection. */

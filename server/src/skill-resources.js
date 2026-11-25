@@ -240,10 +240,11 @@ export class AuthoritySkillResources extends SkillResources {
     if (slot) {
       slot.animation.feedbackId =
         (options?.flight ? target.feedbackId : this.feedbackId) ?? null;
+      const state = this.view(slot.animation);
       this.emit({
         kind: "skill.visual",
         actorId: this.actor.id,
-        visual: this.view(slot.animation),
+        visual: state,
       });
     }
     return slot;

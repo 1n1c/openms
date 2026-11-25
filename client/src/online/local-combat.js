@@ -106,7 +106,7 @@ export class LocalCombat {
     if (
       !identity ||
       !this.scene ||
-      this.current(now) ||
+      this.staleActive() ||
       this.records.size >= MAX_ACTIONS
     ) {
       return null;
