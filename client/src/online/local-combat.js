@@ -3,6 +3,10 @@ import { LocalHits } from "./local-hits.js";
 import { LocalIncoming } from "./local-incoming.js";
 import { localAttackSpec } from "./local-combat-rules.js";
 import {
+  TimelineBuilder,
+  ACTION_TYPES,
+} from "../combat/combat-presentation-timeline.js";
+import {
   weaponActionDuration,
   weaponActionRelease,
   weaponActionAnimationMs,
@@ -92,6 +96,12 @@ export class LocalCombat {
     return elapsed < record.duration;
   }
   update() {
+    // Always advance timelines — they have their own absolute clock and
+    // must fire slots on schedule even when staleActive() gates new begin().
+    for (const record of this.records.values()) {
+      if (record.rejected || !record.timeline || record.timeline.isComplete()) continue;
+      record.timeline.tick(this.now());
+    }
     // Held-clear safety net: if input() somehow missed the held-expiry tick,
     // this frame-level gate catches it.
     if (this.staleActive()) return;
@@ -143,26 +153,58 @@ export class LocalCombat {
       this.owner.scene.actor._skipAfterimageOnce = true;
     }
     this.owner.scene.actor.setAction(record.action, "once", true);
+
+    // --- Timeline: absolute-time presentation scheduler ---
+    // Every slot in this timeline is pinned to record.started + authored offset.
+    // Server RTT or phase cannot reposition a slot; mergeAuthoritative() only
+    // refines payload values after a slot is placed.
+    const timeline = this.buildTimeline(record);
+    record.timeline = timeline;
+    timeline.setConsumer((action) => this.onTimelineAction(record, action));
+
     if (record.sfx) {
-      // Delay sound to beat/release time — matches sdlMS load_sfx() which
-      // delays audio by afterimage_game_instance::load_beat_time().
-      // This syncs sound with afterimage visually appearing.
       // Mark soundPlayed SYNCHRONOUSLY here so soundEcho can skip the
-      // server-side echo — we own this sound and will play it ourselves
-      // at the release time inside the callback. Deferring the marker
-      // inside setTimeout would let an early-arriving combat.attack event
-      // slip through and play the server echo, giving TWO sounds (start +
-      // end). rejected attacks skip the callback (correct: no hit = no
-      // sound), and the server doesn't send combat.attack for rejections.
-      setTimeout(() => {
-        if (record.rejected) return;
-        this.owner.audio.onPlayerAttack(record.sfx);
-      }, record.release);
+      // server-side echo — we own this sound and Timeline will fire it at
+      // the authored release time.
       record.soundPlayed = true;
     }
+
     this.projectiles.begin(record);
     this.hits.begin(record);
     return record;
+  }
+
+  /** Build the absolute-time presentation timeline for one attack record.
+   *  Every slot's absolute time = record.started + authored offset.
+   *  v0.1 carries sfx only; hitPresent + projectileLaunch land in follow-up steps
+   *  after Timeline architecture is validated. */
+  buildTimeline(record) {
+    const t = new TimelineBuilder(record.started, this.now);
+    // sfx at release time — matches authored beat (sdlMS load_beat_time).
+    if (record.sfx) {
+      t.addOffset(
+        record.release,
+        ACTION_TYPES.SFX,
+        { sfx: record.sfx },
+        `sfx:${record.identity}`,
+      );
+    }
+    // Complete marker at duration so tick() has a natural tail.
+    t.addOffset(record.duration, ACTION_TYPES.COMPLETE, {}, `done:${record.identity}`);
+    return t.build();
+  }
+
+  /** Timeline consumer — called for each slot whose absolute time passes. */
+  onTimelineAction(record, action) {
+    if (record.rejected) return;
+    switch (action.type) {
+      case ACTION_TYPES.SFX:
+        this.owner.audio.onPlayerAttack(action.payload.sfx);
+        break;
+      case ACTION_TYPES.COMPLETE:
+        // No-op for now; hook for future (clear record, trigger next attack, etc.)
+        break;
+    }
   }
   current(now = this.now()) {
     const record = this.active;
@@ -272,6 +314,7 @@ export class LocalCombat {
   reject(record) {
     if (!record) return;
     record.rejected = true;
+    record.timeline?.cancel();
     this.projectiles.cancel(record);
     this.hits.cancel(record);
     if (this.active === record) this.active = null;
