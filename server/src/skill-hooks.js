@@ -166,16 +166,11 @@ function combatPublicationHooks(context) {
         targetId: target.id,
         success,
       }),
-    onAttack: (sfx) =>
-      emitCombat(world, context.actor, {
-        kind: "combat.attack",
-        actorId: context.actor.id,
-        feedbackId: context.actor.skillField.feedbackId ?? null,
-        inputSeq: context.actor.skillField.feedbackInputSeq ?? null,
-        templateId: null,
-        action: context.actor.skillField.attackName,
-        weaponSfx: sfx ?? null,
-      }),
+    // Client-owned presentation: the browser plays weapon sfx locally at the
+    // authored release frame (LocalCombat.begin → setTimeout at record.release).
+    // Server no longer broadcasts combat.attack for player attacks; onMobAttack
+    // remains for mob sfx until a local mob-attack preview path exists.
+    onAttack: () => {},
     onMobAttack: (mob) =>
       emitCombat(world, context.actor, {
         kind: "combat.attack",
