@@ -197,6 +197,26 @@ export class CombatPresentationTimeline {
     }
   }
 
+  /** Dynamically insert a new slot AFTER build.
+   *
+   *  Used for projectile attacks where the authoritative flight duration only
+   *  arrives with the server's projectile event — the client cannot pin the
+   *  HIT_PRESENT absolute time at key-press edge.
+   *
+   *  Returns false if insertion is pointless (Timeline already complete, or
+   *  the slot would fire in the past).  Callers usually gate on !complete first. */
+  insertSlot(action) {
+    if (this.isComplete()) return false;
+    const now = this.now();
+    if (action.absTimeMs <= now) {
+      // Too late to schedule — caller should handle this (e.g. fire immediately).
+      return false;
+    }
+    this.actions.push(action);
+    this.actions.sort((a, b) => a.absTimeMs - b.absTimeMs);
+    return true;
+  }
+
   /** Convenience: total duration from first to last slot, in ms. */
   durationMs() {
     if (!this.actions.length) return 0;

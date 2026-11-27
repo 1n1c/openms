@@ -3,6 +3,7 @@ import { CombatPresentation } from "../combat/combat-presentation.js";
 import { SpeechBubbles } from "../rendering/speech-bubbles.js";
 import { weaponHitGroup, MELEE_ACTIONS } from "../combat/weapon-usage.js";
 import { weaponActionDuration, weaponActionRelease } from "../combat/weapon-usage.js";
+import { TimelineAction, ACTION_TYPES } from "../combat/combat-presentation-timeline.js";
 
 const MAX_PROJECTILE_EVENTS = 1024;
 const PROJECTILE_EVENT_LIFETIME = 10000;
@@ -108,12 +109,39 @@ export class SceneEvents {
         const hits = this.owner.localCombat?.hits;
         hits?.overrideProjectileTarget(record, event.targetId);
         record.projectileDestination = event.destination;
-        const arrowHitDelay = Math.max(0, event.durationMs - 16);
-        record.hitTimer = hits.schedule(
-          record,
-          arrowHitDelay,
-          () => hits.presentResolved(record),
-        );
+        // Authoritative projectile duration only known when server event lands —
+        // Timeline.insertSlot adds HIT_PRESENT dynamically at pinned absolute time
+        // (record.started + durationMs - 16), immune to further RTT drift.
+        const timeline = record.timeline;
+        const hitOffsetMs = Math.max(0, event.durationMs - 16);
+        if (timeline && !timeline.isComplete()) {
+          const inserted = timeline.insertSlot(
+            new TimelineAction(
+              record.started + hitOffsetMs,
+              ACTION_TYPES.HIT_PRESENT,
+              { resolvedTargets: record.resolved },
+              `hit:${record.identity}`,
+            ),
+          );
+          if (!inserted) {
+            // Timeline was already complete or slot fires in the past — fall back.
+            record.hitTimer = hits.schedule(
+              record,
+              hitOffsetMs,
+              () => hits.presentResolved(record),
+            );
+          }
+          // Clear old timer field so LocalHits.cancel() doesn't try clearTimeout
+          // on something we never scheduled. Timeline.cancel() handles teardown.
+          record.hitTimer = null;
+        } else {
+          // Timeline unavailable (defensive: shouldn't happen in normal flow).
+          record.hitTimer = hits.schedule(
+            record,
+            hitOffsetMs,
+            () => hits.presentResolved(record),
+          );
+        }
       }
     }
     if (!this.owner.localCombat?.projectiles.ammunitionEcho(event)) {
