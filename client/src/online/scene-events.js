@@ -209,7 +209,12 @@ export class SceneEvents {
           });
         } else {
           this.combat.onMobHit(target, event.damage, event.critical);
-          if (!consumed.hitEffectPlayed) this.spawnHitEffect(event);
+          // Timeline owns melee hitEffect (HIT_PRESENT slot at authored release).
+          // Server impacts now only refine Timeline payloads via mergeAuthoritative —
+          // never trigger a fallback hitEffect.  The spawnHitEffect() call that lived
+          // here was a race condition: when RTT < release, impact arrived before the
+          // Timeline slot fired and spawned hitEffect on the server clock instead of
+          // the authored one.  Timeline is the single source of truth for timing.
         }
       }
     } else if (!consumed.soundPlayed && incomingCause && event.targetId === this.owner.selfId) {
