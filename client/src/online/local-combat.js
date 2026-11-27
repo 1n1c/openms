@@ -314,17 +314,38 @@ export class LocalCombat {
     if (record) record.confirmed = true;
     return Boolean(record?.soundPlayed);
   }
-  /** Audio and scene publication share one decision even when their consumers run apart. */
+  /** Audio and scene publication share one decision even when their consumers run apart.
+   *
+   *  As of Timeline (step2c): before the legacy consume dance, merge authoritative
+   *  outcome into the owning record's Timeline so that pending HIT_PRESENT slots pick
+   *  up the server's damage / critical / targetId — but their absolute fire time stays
+   *  pinned to authored release.  mergeAuthoritative returns null when no timeline
+   *  matches (e.g. mob attacks, which don't own a record), and is a no-op there. */
   consumeImpact(event) {
+    // 1. Refine Timeline first — server impact is confirmation, not a trigger.
+    const record = this.matchOrFallback(event);
+    if (record?.timeline) {
+      record.timeline.mergeAuthoritative(
+        `hit:${record.identity}`,
+        {
+          targetId: event.targetId,
+          damage: event.damage,
+          critical: event.critical,
+          line: event.line,
+          skillId: event.skillId,
+        },
+      );
+    }
+    // 2. Legacy consume dance — return { soundPlayed, hitEffectPlayed } unchanged
+    //    so scene-events.damage() keeps its existing guard paths.
     if (!this.impacts.has(event)) {
       const hitsResult = this.hits.consume(event);
       const incomingResult = this.incoming.consume(event);
-      // Normalize to { soundPlayed, hitEffectPlayed } object
       let normalized;
       if (hitsResult && typeof hitsResult === "object") {
-        normalized = hitsResult;  // { soundPlayed, hitEffectPlayed }
+        normalized = hitsResult;
       } else if (hitsResult) {
-        normalized = { soundPlayed: true, hitEffectPlayed: false };  // legacy boolean
+        normalized = { soundPlayed: true, hitEffectPlayed: false };
       } else {
         normalized = { soundPlayed: Boolean(incomingResult), hitEffectPlayed: false };
       }
