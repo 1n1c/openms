@@ -154,10 +154,17 @@ export class LocalCombat {
     }
     this.owner.scene.actor.setAction(record.action, "once", true);
 
+    // --- Pre-combat setup: projectiles + hits first so their flags populate ---
+    this.projectiles.begin(record);
+    this.hits.begin(record);
+    // hits.begin may have returned early (magic-without-rectangle, charge, etc.)
+    // — hitScheduled remains falsy and Timeline correctly skips HIT_PRESENT.
+
     // --- Timeline: absolute-time presentation scheduler ---
     // Every slot in this timeline is pinned to record.started + authored offset.
     // Server RTT or phase cannot reposition a slot; mergeAuthoritative() only
-    // refines payload values after a slot is placed.
+    // refines payload values after a slot is placed.  Must run after projectiles
+    // + hits so record.projectile / record.hitRay / record.hitScheduled are set.
     const timeline = this.buildTimeline(record);
     record.timeline = timeline;
     timeline.setConsumer((action) => this.onTimelineAction(record, action));
@@ -169,15 +176,13 @@ export class LocalCombat {
       record.soundPlayed = true;
     }
 
-    this.projectiles.begin(record);
-    this.hits.begin(record);
     return record;
   }
 
   /** Build the absolute-time presentation timeline for one attack record.
    *  Every slot's absolute time = record.started + authored offset.
-   *  v0.1 carries sfx only; hitPresent + projectileLaunch land in follow-up steps
-   *  after Timeline architecture is validated. */
+   *  v0.2 carries sfx + melee hitPresent slots. Projectile hitPresent keeps
+   *  scene-events.projectile scheduling until mergeAuthoritative lands. */
   buildTimeline(record) {
     const t = new TimelineBuilder(record.started, this.now);
     // sfx at release time — matches authored beat (sdlMS load_beat_time).
@@ -187,6 +192,17 @@ export class LocalCombat {
         ACTION_TYPES.SFX,
         { sfx: record.sfx },
         `sfx:${record.identity}`,
+      );
+    }
+    // HIT_PRESENT: melee attacks (no projectile) pin at authored release.
+    // Projectile attacks defer to scene-events.projectile scheduling which has
+    // authoritative durationMs - 16 (fired when the server projectile event lands).
+    if (record.hitScheduled && !record.hitRay) {
+      t.addOffset(
+        record.release,
+        ACTION_TYPES.HIT_PRESENT,
+        { resolvedTargets: record.resolved },
+        `hit:${record.identity}`,
       );
     }
     // Complete marker at duration so tick() has a natural tail.
@@ -200,6 +216,11 @@ export class LocalCombat {
     switch (action.type) {
       case ACTION_TYPES.SFX:
         this.owner.audio.onPlayerAttack(action.payload.sfx);
+        break;
+      case ACTION_TYPES.HIT_PRESENT:
+        // Timeline owns hitPresent for melee attacks. Projectile attacks still
+        // route through scene-events.projectile → hits.schedule.
+        this.hits.presentResolved(record);
         break;
       case ACTION_TYPES.COMPLETE:
         // No-op for now; hook for future (clear record, trigger next attack, etc.)

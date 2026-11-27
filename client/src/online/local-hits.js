@@ -94,14 +94,11 @@ export class LocalHits {
     record.hitRectangle = rectangle ?? null;
     record.hitRay = ray;
     this.resolve(record);
-    // projectile 攻击（ray=true）不在 begin() 调度 hitTimer，
-    // 等 projectile event 到达后用精确的 durationMs schedule（scene-events.projectile 里）
-    // 否则 release ≈ 200ms 会在 projectile event 到达前就触发（race condition）
-    if (!ray) {
-      record.hitTimer = this.schedule(record, record.release, () =>
-        this.presentResolved(record),
-      );
-    }
+    // Hit presentation is now scheduled by CombatPresentationTimeline for
+    // non-projectile attacks (pinpointed at authored release, immune to RTT).
+    // Projectile attacks keep their timer-less path: scene-events.projectile()
+    // schedules presentResolved with authoritative durationMs - 16 once the
+    // server event lands.  No schedule() here — Timeline or scene-events own it.
   }
 
   /** When the server sends the authoritative projectile targetId, reconcile any local
