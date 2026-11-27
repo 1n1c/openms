@@ -320,12 +320,21 @@ export class LocalCombat {
    *  outcome into the owning record's Timeline so that pending HIT_PRESENT slots pick
    *  up the server's damage / critical / targetId — but their absolute fire time stays
    *  pinned to authored release.  mergeAuthoritative returns null when no timeline
-   *  matches (e.g. mob attacks, which don't own a record), and is a no-op there. */
+   *  matches (e.g. mob attacks, which don't own a record), and is a no-op there.
+   *
+   *  Hitbox mismatch fix: server impact may carry a target the client's authored
+   *  hitRectangle missed (slightly out-of-range for weapons with discrete rectangles
+   *  like polearm).  When takePrediction() returns null for a positive-damage impact,
+   *  the pending queue is empty → client never spawned hitEffect.  After mergeAuthoritative
+   *  refines Timeline payload (and possibly pushed a fromServer target into slot.resolvedTargets),
+   *  if the Timeline slot has already fired we must补 present immediately — otherwise
+   *  we'd have onMobHit (damage popup) but no hitEffect or mob hit reaction. */
   consumeImpact(event) {
     // 1. Refine Timeline first — server impact is confirmation, not a trigger.
     const record = this.matchOrFallback(event);
+    let timelineSlot = null;
     if (record?.timeline) {
-      record.timeline.mergeAuthoritative(
+      timelineSlot = record.timeline.mergeAuthoritative(
         `hit:${record.identity}`,
         {
           targetId: event.targetId,
@@ -335,6 +344,23 @@ export class LocalCombat {
           skillId: event.skillId,
         },
       );
+      // Sync fromServer targets into record.resolved so presentResolved sees them
+      // when the Timeline HIT_PRESENT slot fires later. mergeAuthoritative pushed
+      // into slot.payload.resolvedTargets but presentResolved iterates record.resolved.
+      if (
+        timelineSlot &&
+        !timelineSlot.done &&
+        timelineSlot.payload.resolvedTargets
+      ) {
+        for (const t of timelineSlot.payload.resolvedTargets) {
+          if (t.fromServer && record.resolved) {
+            const view = this.owner.scene?.views?.get(t.targetId);
+            if (view && !record.resolved.some((r) => r.view?.entity?.id === t.targetId)) {
+              record.resolved.push({ view, rolls: [{ amount: t.damage ?? 0, critical: t.critical ?? false }] });
+            }
+          }
+        }
+      }
     }
     // 2. Legacy consume dance — return { soundPlayed, hitEffectPlayed } unchanged
     //    so scene-events.damage() keeps its existing guard paths.
@@ -348,6 +374,27 @@ export class LocalCombat {
         normalized = { soundPlayed: true, hitEffectPlayed: false };
       } else {
         normalized = { soundPlayed: Boolean(incomingResult), hitEffectPlayed: false };
+      }
+      // 3. Hitbox mismatch patch: client hitRectangle missed but server hit.
+      //    Only fires for player outgoing basic attacks (cause="basic", actorId=own,
+      //    damage>0).  If Timeline slot is already done → present() now; if still
+      //    pending → mergeAuthoritative already pushed into slot.resolvedTargets
+      //    and presentResolved will fire normally.  tryMarkHitEffectSpawned() in
+      //    hits.present guards against double-spawn if both paths somehow fire.
+      if (
+        !incomingResult &&
+        event.damage > 0 &&
+        event.actorId === this.owner.store.id &&
+        !normalized.hitEffectPlayed
+      ) {
+        const view = this.owner.scene?.views?.get(event.targetId);
+        if (view && record) {
+          const rolls = [
+            { amount: event.damage, critical: event.critical ?? false },
+          ];
+          this.hits.present(record, view, rolls);
+          normalized.hitEffectPlayed = true;
+        }
       }
       this.impacts.set(event, normalized);
     }
