@@ -238,13 +238,13 @@ export class SceneEvents {
         }
         // Audio (onMobHit/onMobDeath) is owned by ui.js impactAudio — it handles
         // skipAuthority via consumeImpact.soundPlayed and staggers multi-line
-        // projectile skill hits by line*60ms for human-audible separation.
+        // projectile skill hits by line*120ms for human-audible separation.
         // This path only owns hit.img spark for skill impacts, which ui.js does
         // not produce. consumeImpact.hitEffectPlayed guards against double-spawn
         // when Timeline FIRING supplement path already presented for this line.
         if (!consumed.hitEffectPlayed) {
           const lineIndex = event.line ?? 0;
-          const sparkDelayMs = lineIndex * 60; // align visual with ui.js sound stagger
+          const sparkDelayMs = lineIndex * 120; // align visual with ui.js sound stagger
           const spawnSpark = () => this.spawnHitEffectForSkill(event);
           if (sparkDelayMs > 0) setTimeout(spawnSpark, sparkDelayMs);
           else spawnSpark();

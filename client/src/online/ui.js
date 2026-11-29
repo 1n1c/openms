@@ -1159,7 +1159,7 @@ export class OnlineUI {
       // Server delivers all damage lines of a multi-hit projectile skill (Magic Claw
       // has 2 lines) in the same event loop tick — gapFromPrev ≈ 3ms. Two overlapped
       // AudioBufferSourceNodes playing the same PCM buffer sound like one louder
-      // hit, not two distinct "pop-pop". Stagger each line by line*60ms so human
+      // hit, not two distinct "pop-pop". Stagger each line by line*120ms so human
       // ears (≈20ms JND) can resolve them as separate hits.
       const mob = {
         ...event.position,
@@ -1167,7 +1167,7 @@ export class OnlineUI {
         alive: !event.lethal,
       };
       const lineIndex = event.line ?? 0;
-      const delayMs = lineIndex * 60;
+      const delayMs = lineIndex * 120;
       const playImpact = () => {
         if (event.lethal) this.audio.onMobDeath(mob, this.scene.presentation);
         else this.audio.onMobHit(mob, event.damage, this.scene.presentation);
