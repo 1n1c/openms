@@ -738,16 +738,13 @@ export class SkillAttack {
     shot.facing = origin.facing;
     shot.onHit = record.spec ? this.onHit : this.field.hooks.onSkillHit;
     shot.hit.skillId = record.skill.id;
-    // Projectile hit knockback: magic skills knock back 100% (v83 rule),
-    // other ranged projectiles keep the original 0 chance.
-    if (record.spec?.kind === "magic" || record.spec?.kind === "heal" || record.spec?.magic) {
-      shot.hit.knockbackChance = 100;
-      shot.hit.allowKnockback = true;
-      shot.hit.strongKnockbackChance = 0;
-    } else {
-      shot.hit.knockbackChance = 0;
-      shot.hit.allowKnockback = false;
-    }
+    // Any skill that deals HP damage knocks back the target 100%. Previously
+    // only magic projectiles knocked back (v83 rule) while other ranged
+    // projectiles had allowKnockback=false — user confirmed all non-MISS hits
+    // should move the target.
+    shot.hit.knockbackChance = 100;
+    shot.hit.allowKnockback = true;
+    shot.hit.strongKnockbackChance = 0;
     // Tie optional client telemetry to this exact attack.
     shot.hit.reportId = shot.feedbackId ?? shot.inputSeq ?? null;
     shot.projectileId = this.use.projectileId;
