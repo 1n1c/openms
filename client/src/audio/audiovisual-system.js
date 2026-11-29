@@ -459,7 +459,7 @@ export class AudiovisualSystem {
       return;
     }
     const record = family[name];
-    if (!record) return; // The packaged family explicitly has no authored node.
+    if (!record) return;
     if (!record.available) {
       this.report(new Error(`${record.source}: ${record.reason}`));
       return;

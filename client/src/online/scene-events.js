@@ -245,14 +245,30 @@ export class SceneEvents {
         // per damage line from the server. Basic melee already has Timeline-owned
         // timing; consumeImpact.soundPlayed guards against double-play when Timeline
         // did fire (non-projectile skill edge cases or fast-RTT race).
+        //
+        // Stagger per-line by 60ms. Server delivers all 2+ lines of a multi-hit
+        // skill (Magic Claw, etc.) in the same event loop tick — gapFromPrev ≈ 3ms.
+        // Two overlapped AudioBufferSourceNodes on the same PCM buffer sound like
+        // one louder hit, not two distinct "pop-pop". 60ms separates each line's
+        // sound and spark enough for human ears (≈20ms JND) while staying well
+        // under the game's 60 FPS frame budget.
+        const lineIndex = event.line ?? 0;
+        const lineDelayMs = lineIndex * 60;
         if (!consumed.soundPlayed) {
-          this.owner.audio?.onMobHit?.({
-            x: view.drawX, y: view.drawY,
-            templateId: view.entity.templateId, alive: true,
-          }, event.damage);
+          const playSound = () => {
+            this.owner.audio?.onMobHit?.({
+              x: view.drawX, y: view.drawY,
+              templateId: view.entity.templateId, alive: true,
+            }, event.damage);
+          };
+          if (lineDelayMs > 0) setTimeout(playSound, lineDelayMs);
+          else playSound();
         }
         if (!consumed.hitEffectPlayed) {
-          this.spawnHitEffectForSkill(event);
+          const sparkDelayMs = lineIndex * 60; // align visual with sound
+          const spawnSpark = () => this.spawnHitEffectForSkill(event);
+          if (sparkDelayMs > 0) setTimeout(spawnSpark, sparkDelayMs);
+          else spawnSpark();
         }
       }
     } else if (!consumed.soundPlayed && incomingCause && event.targetId === this.owner.selfId) {
