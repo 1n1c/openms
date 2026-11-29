@@ -594,6 +594,12 @@ function stepMobMotion(mob, ms, target) {
       0,
       before - mob.knockbackDeceleration * seconds,
     );
+    // Jumping mob continues to fall under gravity while being knocked back
+    // horizontally — beginMobHit already cancelled the upward arc, now we
+    // let jumpMobPhysics handle free-fall until landing.
+    if (mob.jumpState && mob.jumpState !== "none") {
+      jumpMobPhysics(mob, ms);
+    }
     moveMobRecoil(
       mob,
       mob.knockbackFacing * ((before + mob.knockbackSpeed) / 2) * seconds,
@@ -1247,6 +1253,10 @@ function moveMobRecoil(mob, distance) {
     moveMobFlightRecoil(mob, distance);
     return;
   }
+  // Airborne jumping mob: don't force mob.y to the foothold surface —
+  // jumpMobPhysics is handling gravity/landing in stepMobMotion above,
+  // so we only adjust mob.x for the horizontal knockback component.
+  const airborne = mob.jumpState && mob.jumpState !== "none";
   const direction = Math.sign(distance);
   let remaining = Math.abs(distance);
   for (let count = 0; count < MOB_POLICY.maxTransitions; count++) {
@@ -1255,17 +1265,20 @@ function moveMobRecoil(mob, distance) {
     const available = segment.tx > 0 ? Math.abs(edge - mob.x) / segment.tx : 0;
     if (remaining <= available) {
       mob.x += direction * remaining * segment.tx;
-      if (segment.dx > 0) mob.y = groundY(segment, mob.x);
+      if (!airborne && segment.dx > 0) mob.y = groundY(segment, mob.x);
       return;
     }
     mob.x = edge;
-    mob.y = direction > 0 ? segment.y2 : segment.y1;
+    if (!airborne) mob.y = direction > 0 ? segment.y2 : segment.y1;
     remaining -= available;
     const next = connectedSegment(segment, direction);
     if (!next) {
       mob.knockbackSpeed = 0;
       return;
     }
+    // Airborne mob stays with its current foothold until it lands; don't
+    // advance to the next segment based on horizontal traversal alone.
+    if (airborne) return;
     mob.foothold = next;
   }
   mob.fault = "recoil foothold traversal budget exhausted";
@@ -1508,9 +1521,22 @@ function beginMobHit(mob, facing, strong) {
     ? MOB_HIT.strongDeceleration
     : MOB_HIT.deceleration;
   mob.knockbackFacing = facing;
+  // Flying mob: inject a horizontal impulse; zero out vertical so flight
+  // controller re-establishes altitude afterward.
   if (moving && mob.flight) {
     mob.flight.vx = facing * velocity;
     mob.flight.vy = 0;
+  }
+  // Jumping mob: cancel the jump arc so gravity takes over; the mob will
+  // fall to the ground while receiving horizontal knockback. Without this,
+  // the jump physics are frozen (stepMobMotion returns early on knockbackMs),
+  // leaving the mob stuck mid-air or pushed off its current foothold edge.
+  if (mob.jumpState && mob.jumpState !== "none") {
+    mob.jumpState = "falling";
+    mob.vy = 0; // cancel upward velocity, convert to free fall
+    mob.doJumpQueued = false;
+    mob._ropeJump = false;
+    mob._ropeJumpLanding = false;
   }
   updateMobBody(mob);
 }
