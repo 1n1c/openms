@@ -212,8 +212,6 @@ export class SceneEvents {
     if (required > numbers.capacity) this.combat.growNumbers(required);
   }
   damage(event) {
-    // Track this player's outgoing damage so only the attacker sees the mob HP bar.
-    // Pure-client: no server/protocol change needed.
     if (event.actorId === this.owner.selfId && event.damage > 0) {
       this.owner._myMobHits.set(event.targetId, performance.now());
     }
@@ -237,17 +235,45 @@ export class SceneEvents {
           });
         } else {
           this.combat.onMobHit(target, event.damage, event.critical);
-          // Timeline owns melee hitEffect (HIT_PRESENT slot at authored release).
-          // Server impacts now only refine Timeline payloads via mergeAuthoritative —
-          // never trigger a fallback hitEffect.  The spawnHitEffect() call that lived
-          // here was a race condition: when RTT < release, impact arrived before the
-          // Timeline slot fired and spawned hitEffect on the server clock instead of
-          // the authored one.  Timeline is the single source of truth for timing.
+        }
+        // Projectile skills have NO Timeline match — matchOrFallback returns null
+        // because server combat.impact carries no identity (no feedbackId/inputSeq),
+        // only actionId which doesn't align with LocalHits record keys. That means
+        // Timeline HIT_PRESENT → presentResolved → playSound() never fires for
+        // projectile impacts. Each authoritative impact line IS the definitive
+        // landing, so play the per-line mob-hit sound + hit.img spark here — one
+        // per damage line from the server. Basic melee already has Timeline-owned
+        // timing; consumeImpact.soundPlayed guards against double-play when Timeline
+        // did fire (non-projectile skill edge cases or fast-RTT race).
+        if (!consumed.soundPlayed) {
+          this.owner.audio?.onMobHit?.({
+            x: view.drawX, y: view.drawY,
+            templateId: view.entity.templateId, alive: true,
+          }, event.damage);
+        }
+        if (!consumed.hitEffectPlayed) {
+          this.spawnHitEffectForSkill(event);
         }
       }
     } else if (!consumed.soundPlayed && incomingCause && event.targetId === this.owner.selfId) {
       combat?.incoming?.fallbackPresent(event.damage, event.actorId);
     }
+  }
+
+  /** hit.img spark for skill impacts. Mirrors spawnHitEffect's weapon→variant
+   *  logic but accepts a server combat.impact event instead of a basic hit. */
+  spawnHitEffectForSkill(event) {
+    const actor = this.owner.scene?.actor;
+    const weaponType = actor?.avatar?.combat?.weaponType;
+    if (!weaponType) return;
+    const group = weaponHitGroup(weaponType);
+    if (!group) return;
+    const combat = this.owner.localCombat;
+    if (combat?.hits && !combat.hits.tryMarkHitEffectSpawned(event.targetId, null, event.line ?? 0)) return;
+    const variant = `${group}${Math.random() < 0.5 ? "1" : "2"}`;
+    const pos = event.position;
+    if (!pos) return;
+    this.combat.onHitEffect(pos.x, pos.y, event.facing ?? 1, variant);
   }
 
   /** Spawn hit.img spark effect for outgoing basic melee hits.
