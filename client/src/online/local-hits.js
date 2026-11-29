@@ -59,10 +59,10 @@ export class LocalHits {
    *  and FIRING server fallback) cannot both spawn, but TWO consecutive
    *  attacks on the same mob always get their own sparks.  Without identity
    *  falls back to targetId-only (scene-events.spawnHitEffect legacy path). */
-  tryMarkHitEffectSpawned(targetId, identity, now = this.now()) {
+  tryMarkHitEffectSpawned(targetId, identity, line = 0, now = this.now()) {
     const key = identity !== undefined && identity !== null
-      ? `${identity}:${targetId}`
-      : targetId;
+      ? `${identity}:${targetId}:${line}`
+      : `${targetId}:${line}`;
     const last = this.hitEffectSpawned.get(key);
     if (last !== undefined && now - last < LocalHits.HITFX_DEDUPE_MS) {
       return false;
@@ -448,18 +448,20 @@ export class LocalHits {
     const { forceSpawn = false, allowDeadTarget = false } = opts;
     if (record.rejected) return;
     if (!view) return;
-    // A mob that died while a ray was in flight must not receive a corpse number.
-    // But allowDeadTarget=true (FIRING supplement lethal hit) skips this — we
-    // still want the hit effect spark on the killing blow.
     if (!allowDeadTarget && !view.entity?.mobState?.hp) return;
     const scene = this.combat.scene;
     const viewInScene = !!scene?.views?.has(view.entity.id);
+    // react/recoil once per attack (first damage line's amount drives knockback),
+    // but sound + hitEffect once PER DAMAGE LINE — multi-hit skills (Magic Claw, etc.)
+    // must play audio and spawn spark for every line that lands.
     if (viewInScene && !allowDeadTarget) {
       this.react(view, rolls[0].amount);
       this.recoil(view, rolls[0].amount, record.hitFacing ?? 1);
     }
-    this.playSound(view, rolls[0].amount, record);
-    this.playHitEffect(view, record, forceSpawn);
+    for (let line = 0; line < rolls.length; line++) {
+      this.playSound(view, rolls[line].amount, record);
+      this.playHitEffect(view, record, forceSpawn, line);
+    }
   }
 
   /** FIRING path fallback when scene has no mob view but server impact event
@@ -469,7 +471,6 @@ export class LocalHits {
   presentHitEffectFromPosition(event, record, forceSpawn = false) {
     if (!event?.position) return;
     if (record.rejected) return;
-    if (record.skillId) return;
     const weaponType = this.avatarCombat()?.weaponType;
     if (!weaponType) return;
     const group = weaponHitGroup(weaponType);
@@ -493,31 +494,27 @@ export class LocalHits {
    *  De-duped against server-driven spawn via tryMarkHitEffectSpawned (shared Map).
    *  Projectile attacks use ray-body intersection for the spawn position, matching
    *  where the arrow actually hits the monster rather than centering on the body. */
-  playHitEffect(view, record, forceSpawn = false) {
+  playHitEffect(view, record, forceSpawn = false, line = 0) {
     const targetId = view.entity.id;
-    // Mark all pending entries from this record for this targetId.
     const queue = this.pending.get(targetId);
     if (queue?.length) {
       for (const entry of queue) {
         if (entry.record === record) entry.hitEffectPlayed = true;
       }
     }
-    // Only basic melee/ranged attacks spawn hit.img sparks
-    if (record.skillId) return;
     const weaponType = this.avatarCombat()?.weaponType;
     if (!weaponType) return;
     const group = weaponHitGroup(weaponType);
     if (!group) return;
-    if (!forceSpawn && !this.tryMarkHitEffectSpawned(targetId, record?.identity)) return;
+    // Dedupe per (attack identity + target + line) so multi-hit skills can
+    // spawn one hit.img spark per damage line while still blocking the
+    // Timeline-vs-FIRING double-spawn within the same line.
+    if (!forceSpawn && !this.tryMarkHitEffectSpawned(targetId, record?.identity, line)) return;
     const variant = `${group}${Math.random() < 0.5 ? "1" : "2"}`;
     const combatPresentation = this.combat.scene?.events?.combat;
     if (!combatPresentation?.onHitEffect) return;
     const facing = record.hitFacing ?? 1;
     const entity = view.entity;
-    // 三层 fallback：
-    // 1. record.projectileDestination（服务器 projectile event 带的 body center）← 最准
-    // 2. entity.body center（如果浏览器侧有 body snapshot）
-    // 3. view.drawX/Y（mob 脚底锚点）← 兜底
     let hitX, hitY;
     const dest = record.projectileDestination;
     if (dest) {
