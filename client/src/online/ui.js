@@ -1169,8 +1169,21 @@ export class OnlineUI {
       const lineIndex = event.line ?? 0;
       const delayMs = lineIndex * 120;
       const playImpact = () => {
-        if (event.lethal) this.audio.onMobDeath(mob, this.scene.presentation);
-        else this.audio.onMobHit(mob, event.damage, this.scene.presentation);
+        if (event.lethal) {
+          // Death sound must fire exactly ONCE per mob. When a multi-hit
+          // projectile skill lands two damage lines in the same tick and the
+          // first already killed the mob, both server impacts carry lethal=true.
+          // Dedupe on targetId within a 500ms window so only the first death
+          // sound plays — regardless of stagger delay or duplicate impacts.
+          const now = performance.now();
+          const lastDeathAt = this._mobDeathPlayed?.get(event.targetId) ?? 0;
+          if (now - lastDeathAt < 500) return;
+          this._mobDeathPlayed ??= new Map();
+          this._mobDeathPlayed.set(event.targetId, now);
+          this.audio.onMobDeath(mob, this.scene.presentation);
+        } else {
+          this.audio.onMobHit(mob, event.damage, this.scene.presentation);
+        }
       };
       if (delayMs > 0) setTimeout(playImpact, delayMs);
       else playImpact();
