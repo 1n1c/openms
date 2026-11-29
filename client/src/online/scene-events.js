@@ -236,36 +236,15 @@ export class SceneEvents {
         } else {
           this.combat.onMobHit(target, event.damage, event.critical);
         }
-        // Projectile skills have NO Timeline match — matchOrFallback returns null
-        // because server combat.impact carries no identity (no feedbackId/inputSeq),
-        // only actionId which doesn't align with LocalHits record keys. That means
-        // Timeline HIT_PRESENT → presentResolved → playSound() never fires for
-        // projectile impacts. Each authoritative impact line IS the definitive
-        // landing, so play the per-line mob-hit sound + hit.img spark here — one
-        // per damage line from the server. Basic melee already has Timeline-owned
-        // timing; consumeImpact.soundPlayed guards against double-play when Timeline
-        // did fire (non-projectile skill edge cases or fast-RTT race).
-        //
-        // Stagger per-line by 60ms. Server delivers all 2+ lines of a multi-hit
-        // skill (Magic Claw, etc.) in the same event loop tick — gapFromPrev ≈ 3ms.
-        // Two overlapped AudioBufferSourceNodes on the same PCM buffer sound like
-        // one louder hit, not two distinct "pop-pop". 60ms separates each line's
-        // sound and spark enough for human ears (≈20ms JND) while staying well
-        // under the game's 60 FPS frame budget.
-        const lineIndex = event.line ?? 0;
-        const lineDelayMs = lineIndex * 60;
-        if (!consumed.soundPlayed) {
-          const playSound = () => {
-            this.owner.audio?.onMobHit?.({
-              x: view.drawX, y: view.drawY,
-              templateId: view.entity.templateId, alive: true,
-            }, event.damage);
-          };
-          if (lineDelayMs > 0) setTimeout(playSound, lineDelayMs);
-          else playSound();
-        }
+        // Audio (onMobHit/onMobDeath) is owned by ui.js impactAudio — it handles
+        // skipAuthority via consumeImpact.soundPlayed and staggers multi-line
+        // projectile skill hits by line*60ms for human-audible separation.
+        // This path only owns hit.img spark for skill impacts, which ui.js does
+        // not produce. consumeImpact.hitEffectPlayed guards against double-spawn
+        // when Timeline FIRING supplement path already presented for this line.
         if (!consumed.hitEffectPlayed) {
-          const sparkDelayMs = lineIndex * 60; // align visual with sound
+          const lineIndex = event.line ?? 0;
+          const sparkDelayMs = lineIndex * 60; // align visual with ui.js sound stagger
           const spawnSpark = () => this.spawnHitEffectForSkill(event);
           if (sparkDelayMs > 0) setTimeout(spawnSpark, sparkDelayMs);
           else spawnSpark();

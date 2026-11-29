@@ -1156,26 +1156,43 @@ export class OnlineUI {
     const target = this.entities.find((entry) => entry.id === event.targetId);
     if (target?.kind === "mob" && event.damage > 0) {
       if (skipAuthority) return; // client already played onMobHit locally
+      // Server delivers all damage lines of a multi-hit projectile skill (Magic Claw
+      // has 2 lines) in the same event loop tick — gapFromPrev ≈ 3ms. Two overlapped
+      // AudioBufferSourceNodes playing the same PCM buffer sound like one louder
+      // hit, not two distinct "pop-pop". Stagger each line by line*60ms so human
+      // ears (≈20ms JND) can resolve them as separate hits.
       const mob = {
         ...event.position,
         templateId: target.templateId,
         alive: !event.lethal,
       };
-      if (event.lethal) this.audio.onMobDeath(mob, this.scene.presentation);
-      else this.audio.onMobHit(mob, event.damage, this.scene.presentation);
+      const lineIndex = event.line ?? 0;
+      const delayMs = lineIndex * 60;
+      const playImpact = () => {
+        if (event.lethal) this.audio.onMobDeath(mob, this.scene.presentation);
+        else this.audio.onMobHit(mob, event.damage, this.scene.presentation);
+      };
+      if (delayMs > 0) setTimeout(playImpact, delayMs);
+      else playImpact();
     } else if (target?.kind === "player" && !skipAuthority) {
       const source = this.entities.find((entry) => entry.id === event.actorId);
-      this.audio.onPlayerHit(
-        {
-          amount: event.damage,
-          attackAction: event.attackAction,
-          source:
-            source?.kind === "mob"
-              ? { ...source.position, templateId: source.templateId }
-              : null,
-        },
-        this.scene.presentation,
-      );
+      const lineIndex = event.line ?? 0;
+      const delayMs = lineIndex * 60;
+      const playIncoming = () => {
+        this.audio.onPlayerHit(
+          {
+            amount: event.damage,
+            attackAction: event.attackAction,
+            source:
+              source?.kind === "mob"
+                ? { ...source.position, templateId: source.templateId }
+                : null,
+          },
+          this.scene.presentation,
+        );
+      };
+      if (delayMs > 0) setTimeout(playIncoming, delayMs);
+      else playIncoming();
     }
   }
   status(value) {
