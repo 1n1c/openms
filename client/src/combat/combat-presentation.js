@@ -477,7 +477,7 @@ export class CombatPresentation {
     const action = this.hitEffectActions.get(variant);
     if (!action) return;
     const slot = this.acquireHitEffect();
-    slot.animation.setAction(action, "once");
+    slot.animation.setAction(action, "once", true);
     slot.animation.seek(0);
     slot.animation.setPosition(x, y);
     slot.animation.container.scale.x = facing > 0 ? 1 : -1;

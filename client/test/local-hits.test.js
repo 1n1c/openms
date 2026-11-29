@@ -507,20 +507,24 @@ test("a refused or missed hit cannot leave a mob permanently displaced", () => {
 test("the authoritative impact marks the predicted recoil confirmed", () => {
   const view = mobView("mob-a", { x: 50 });
   const f = fixture({ views: [view] });
-  f.hits.present({ rejected: false, hitFacing: 1, skillId: null }, view, [
-    { amount: 25, critical: false },
-  ]);
-  f.hits.remember(view, 25, 0);
-  const record = f.hits.pending.get("mob-a")[0];
-  expect(record).toBeTruthy();
+  const record = { rejected: false, hitFacing: 1, skillId: null };
+  // remember first (creates pending entry with record ref), then present
+  // (playHitEffect marks hitEffectPlayed=true on entries matching record).
+  f.hits.remember(view, 25, 0, { record, line: 0 });
+  f.hits.present(record, view, [{ amount: 25, critical: false }]);
+  const pending = f.hits.pending.get("mob-a")[0];
+  expect(pending).toBeTruthy();
+  expect(pending.hitEffectPlayed).toBe(true); // marked by playHitEffect in present()
   expect(view.recoil.confirmed).toBe(false);
-  expect(
-    f.hits.consume({
-      actorId: "self",
-      targetId: "mob-a",
-      damage: 25,
-      cause: "basic",
-    }),
-  ).toBe(true);
+  const flags = f.hits.consume({
+    actorId: "self",
+    targetId: "mob-a",
+    damage: 25,
+    cause: "basic",
+  });
+  // consume returns honest flags reflecting local present state.
+  // hitEffectPlayed=true because playHitEffect() ran and marked it.
+  expect(flags).toBeTruthy();
+  expect(flags.hitEffectPlayed).toBe(true);
   expect(view.recoil.confirmed).toBe(true);
 });

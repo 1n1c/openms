@@ -54,16 +54,20 @@ export class LocalHits {
   /** Hit effect spawn dedupe window — same target cannot spawn twice within this. */
   static HITFX_DEDUPE_MS = 300;
 
-  /** Check and optionally mark a targetId as having spawned hit effect recently.
-   *  Returns true if this call is the first within the dedupe window (should spawn),
-   *  false if a recent spawn exists (should skip). Used by both local prediction
-   *  path and server fallback path to prevent double hit effects. */
-  tryMarkHitEffectSpawned(targetId, now = this.now()) {
-    const last = this.hitEffectSpawned.get(targetId);
+  /** De-dupe hit effect spawns.  Dedup key is attack identity + targetId
+   *  so that the two present paths within ONE attack (Timeline HIT_PRESENT
+   *  and FIRING server fallback) cannot both spawn, but TWO consecutive
+   *  attacks on the same mob always get their own sparks.  Without identity
+   *  falls back to targetId-only (scene-events.spawnHitEffect legacy path). */
+  tryMarkHitEffectSpawned(targetId, identity, now = this.now()) {
+    const key = identity !== undefined && identity !== null
+      ? `${identity}:${targetId}`
+      : targetId;
+    const last = this.hitEffectSpawned.get(key);
     if (last !== undefined && now - last < LocalHits.HITFX_DEDUPE_MS) {
       return false;
     }
-    this.hitEffectSpawned.set(targetId, now);
+    this.hitEffectSpawned.set(key, now);
     return true;
   }
 
@@ -254,6 +258,17 @@ export class LocalHits {
     const skipFlightDelay = record.hitRay && record.hitTimer;
     let index = 0;
     for (const entry of record.resolved ?? []) {
+      // Defensive guard: entry must have view + rolls. Missing rolls can happen
+      // if record.resolved was partially populated (edge case in mergeAuthoritative
+      // sync or Timeline build-time capture race). Skip gracefully rather than crash.
+      if (!entry?.view || !Array.isArray(entry.rolls) || !entry.rolls.length) {
+        if (record.resolved?.length > 0 && entry) {
+          console.warn("[presentResolved] skipping malformed entry:",
+            JSON.stringify({ view: !!entry.view, rolls: entry.rolls, recordIdentity: record.identity }));
+        }
+        index++;
+        continue;
+      }
       // Capture index so the closure reads the LATEST view from record.resolved
       // instead of a stale local variable. overrideProjectileTarget() swaps
       // record.resolved[index].view when the server says we picked the wrong
@@ -429,16 +444,48 @@ export class LocalHits {
    *  All four now run at the authored release frame, so hit effect stays
    *  frame-aligned with the attacker's own animation instead of drifting behind
    *  server round-trip. */
-  present(record, view, rolls) {
+  present(record, view, rolls, opts = {}) {
+    const { forceSpawn = false, allowDeadTarget = false } = opts;
     if (record.rejected) return;
-    const scene = this.combat.scene;
+    if (!view) return;
     // A mob that died while a ray was in flight must not receive a corpse number.
-    if (!view.entity.mobState?.hp) return;
-    if (!scene?.views.has(view.entity.id)) return;
-    this.react(view, rolls[0].amount);
-    this.recoil(view, rolls[0].amount, record.hitFacing ?? 1);
+    // But allowDeadTarget=true (FIRING supplement lethal hit) skips this — we
+    // still want the hit effect spark on the killing blow.
+    if (!allowDeadTarget && !view.entity?.mobState?.hp) return;
+    const scene = this.combat.scene;
+    const viewInScene = !!scene?.views?.has(view.entity.id);
+    if (viewInScene && !allowDeadTarget) {
+      this.react(view, rolls[0].amount);
+      this.recoil(view, rolls[0].amount, record.hitFacing ?? 1);
+    }
     this.playSound(view, rolls[0].amount, record);
-    this.playHitEffect(view, record);
+    this.playHitEffect(view, record, forceSpawn);
+  }
+
+  /** FIRING path fallback when scene has no mob view but server impact event
+   *  carried target position. Spawns hit.img spark directly at that position
+   *  — no react/recoil/sound possible without a view, but the spark is the
+   *  critical visual confirmation the player expects. */
+  presentHitEffectFromPosition(event, record, forceSpawn = false) {
+    if (!event?.position) return;
+    if (record.rejected) return;
+    if (record.skillId) return;
+    const weaponType = this.avatarCombat()?.weaponType;
+    if (!weaponType) return;
+    const group = weaponHitGroup(weaponType);
+    if (!group) return;
+    if (!forceSpawn && !this.tryMarkHitEffectSpawned(event.targetId, record?.identity)) return;
+    const variant = `${group}${Math.random() < 0.5 ? "1" : "2"}`;
+    const eventsCombat = this.combat.scene?.events?.combat;
+    if (!eventsCombat?.onHitEffect) return;
+    const facing = record.hitFacing ?? 1;
+    let hitX = event.position.x;
+    let hitY = event.position.y;
+    if (record.projectileDestination) {
+      hitX = record.projectileDestination.x;
+      hitY = record.projectileDestination.y;
+    }
+    eventsCombat.onHitEffect(hitX, hitY, facing, variant);
   }
 
   /** Spawn hit.img spark effect locally at the release frame — same timing as react/recoil.
@@ -446,7 +493,7 @@ export class LocalHits {
    *  De-duped against server-driven spawn via tryMarkHitEffectSpawned (shared Map).
    *  Projectile attacks use ray-body intersection for the spawn position, matching
    *  where the arrow actually hits the monster rather than centering on the body. */
-  playHitEffect(view, record) {
+  playHitEffect(view, record, forceSpawn = false) {
     const targetId = view.entity.id;
     // Mark all pending entries from this record for this targetId.
     const queue = this.pending.get(targetId);
@@ -461,8 +508,7 @@ export class LocalHits {
     if (!weaponType) return;
     const group = weaponHitGroup(weaponType);
     if (!group) return;
-    // Shared dedupe: server fallback spawn may race here and already spawned.
-    if (!this.tryMarkHitEffectSpawned(targetId)) return;
+    if (!forceSpawn && !this.tryMarkHitEffectSpawned(targetId, record?.identity)) return;
     const variant = `${group}${Math.random() < 0.5 ? "1" : "2"}`;
     const combatPresentation = this.combat.scene?.events?.combat;
     if (!combatPresentation?.onHitEffect) return;
@@ -637,11 +683,14 @@ export class LocalHits {
     // Side effect: mark local knockback as confirmed by authority
     const view = this.combat.scene?.views?.get(event.targetId);
     if (view?.recoil && event.damage > 0) view.recoil.confirmed = true;
-    // Mark hitEffectPlayed early so server path knows local present may still spawn.
-    if (!prediction.hitEffectPlayed) prediction.hitEffectPlayed = true;
+    // Return honest flags reflecting what local present paths actually did.
+    // Do NOT hardcode hitEffectPlayed=true — playHitEffect() already marks
+    // prediction.hitEffectPlayed=true at the real spawn point (L455).
+    // A hardcoded true here would make callers think present() ran when it
+    // may not have (hitbox miss scenario → Timeline never calls present()).
     return {
       soundPlayed: Boolean(prediction.soundPlayed),
-      hitEffectPlayed: true,
+      hitEffectPlayed: Boolean(prediction.hitEffectPlayed),
     };
   }
 

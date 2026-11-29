@@ -272,10 +272,12 @@ export class SceneEvents {
     if (!pos) return;
     // Shared dedupe: try the LocalHits Map first (local prediction path may
     // have already spawned at release frame). Fall back to our own Map if
-    // localCombat is not yet wired up.
+    // localCombat is not yet wired up.  Keyed by attack identity + targetId
+    // so consecutive attacks on the same mob each get their own spark.
     const hits = this.owner.localCombat?.hits;
     if (hits) {
-      if (!hits.tryMarkHitEffectSpawned(event.targetId)) return;
+      const recordIdentity = combat?.match(event)?.identity;
+      if (!hits.tryMarkHitEffectSpawned(event.targetId, recordIdentity)) return;
     } else {
       const now = performance.now();
       const last = this._hitFxDedupe?.get(event.targetId);

@@ -201,7 +201,12 @@ export class LocalCombat {
       t.addOffset(
         record.release,
         ACTION_TYPES.HIT_PRESENT,
-        { resolvedTargets: record.resolved },
+        // Clone so Timeline payload and record.resolved don't share reference.
+        // mergeAuthoritative() pushes server-format entries into payload.resolvedTargets
+        // ({ targetId, damage, critical, fromServer: true } — no view/rolls), and
+        // presentResolved iterates record.resolved expecting { view, rolls } entries.
+        // Without the clone, mergeAuthoritative pollutes record.resolved → crash.
+        { resolvedTargets: record.resolved ? [...record.resolved] : [] },
         `hit:${record.identity}`,
       );
     }
@@ -352,8 +357,9 @@ export class LocalCombat {
         !timelineSlot.done &&
         timelineSlot.payload.resolvedTargets
       ) {
+        if (!record.resolved) record.resolved = [];
         for (const t of timelineSlot.payload.resolvedTargets) {
-          if (t.fromServer && record.resolved) {
+          if (t.fromServer) {
             const view = this.owner.scene?.views?.get(t.targetId);
             if (view && !record.resolved.some((r) => r.view?.entity?.id === t.targetId)) {
               record.resolved.push({ view, rolls: [{ amount: t.damage ?? 0, critical: t.critical ?? false }] });
@@ -362,43 +368,66 @@ export class LocalCombat {
         }
       }
     }
-    // 2. Legacy consume dance — return { soundPlayed, hitEffectPlayed } unchanged
-    //    so scene-events.damage() keeps its existing guard paths.
-    if (!this.impacts.has(event)) {
-      const hitsResult = this.hits.consume(event);
-      const incomingResult = this.incoming.consume(event);
-      let normalized;
-      if (hitsResult && typeof hitsResult === "object") {
-        normalized = hitsResult;
-      } else if (hitsResult) {
-        normalized = { soundPlayed: true, hitEffectPlayed: false };
-      } else {
-        normalized = { soundPlayed: Boolean(incomingResult), hitEffectPlayed: false };
-      }
-      // 3. Hitbox mismatch patch: client hitRectangle missed but server hit.
-      //    Only fires for player outgoing basic attacks (cause="basic", actorId=own,
-      //    damage>0).  If Timeline slot is already done → present() now; if still
-      //    pending → mergeAuthoritative already pushed into slot.resolvedTargets
-      //    and presentResolved will fire normally.  tryMarkHitEffectSpawned() in
-      //    hits.present guards against double-spawn if both paths somehow fire.
-      if (
-        !incomingResult &&
-        event.damage > 0 &&
-        event.actorId === this.owner.store.id &&
-        !normalized.hitEffectPlayed
-      ) {
-        const view = this.owner.scene?.views?.get(event.targetId);
-        if (view && record) {
-          const rolls = [
-            { amount: event.damage, critical: event.critical ?? false },
-          ];
-          this.hits.present(record, view, rolls);
-          normalized.hitEffectPlayed = true;
-        }
-      }
-      this.impacts.set(event, normalized);
+    // 2. Return honest { soundPlayed, hitEffectPlayed } — ALWAYS a plain object.
+    //    scene-events.damage() reads consumed.soundPlayed; undefined crashes.
+    let normalized;
+    if (this.impacts.has(event)) {
+      // Already processed this exact event object — return cached result.
+      return this.impacts.get(event);
     }
-    return this.impacts.get(event);
+    const hitsResult = this.hits.consume(event);
+    const incomingResult = this.incoming.consume(event);
+    if (hitsResult && typeof hitsResult === "object") {
+      normalized = hitsResult;
+    } else if (hitsResult) {
+      normalized = { soundPlayed: true, hitEffectPlayed: false };
+    } else {
+      normalized = { soundPlayed: Boolean(incomingResult), hitEffectPlayed: false };
+    }
+    // 3. Hitbox mismatch patch — SUPPLEMENT only what Timeline missed.
+    //    Triggered when client hitbox sweep resolves nothing but server
+    //    confirms a hit (hitbox miss scenario). Also handles RAF violation
+    //    where Timeline slot time passed but tick() hasn't run yet.
+    const recordAfter = this.matchOrFallback(event);
+    const targetId = event.targetId ?? "unknown";
+    if (!recordAfter) { this.impacts.set(event, normalized); return normalized; }
+    if (recordAfter.rejected) { this.impacts.set(event, normalized); return normalized; }
+    const hitSlot = recordAfter.timeline?.actions?.find(
+      (a) => a.type === ACTION_TYPES.HIT_PRESENT,
+    );
+    let hitSlotDone = hitSlot ? hitSlot.done : true;
+    // Tick flush: under heavy load (RAF violation) localCombat.update() may
+    // not have tick()'d yet even though hitSlot.absTimeMs is in the past.
+    // Force a tick so Timeline fires immediately rather than waiting for next frame.
+    if (!hitSlotDone && hitSlot.absTimeMs <= this.now()) {
+      recordAfter.timeline.tick(this.now());
+      hitSlotDone = recordAfter.timeline.actions.find(
+        (a) => a.type === ACTION_TYPES.HIT_PRESENT,
+      )?.done ?? hitSlotDone;
+    }
+    const timelinePresented = Boolean(
+      recordAfter.resolved?.some(
+        (r) => r?.view?.entity?.id === targetId,
+      ),
+    );
+    if (!hitSlotDone) { this.impacts.set(event, normalized); return normalized; }
+    if (timelinePresented) { this.impacts.set(event, normalized); return normalized; }
+    // Timeline done + target NOT in record.resolved = hitbox miss → supplement.
+    const viewAfter = this.owner.scene?.views?.get(targetId);
+    const hasPosition = !!(event.position?.x !== undefined);
+    if (viewAfter || hasPosition) {
+      if (viewAfter) {
+        const rolls = [
+          { amount: event.damage, critical: event.critical ?? false },
+        ];
+        this.hits.present(recordAfter, viewAfter, rolls, { forceSpawn: true, allowDeadTarget: Boolean(event.lethal) });
+      } else {
+        this.hits.presentHitEffectFromPosition(event, recordAfter, true);
+      }
+      normalized.hitEffectPlayed = true;
+    }
+    this.impacts.set(event, normalized);
+    return normalized;
   }
   reject(record) {
     if (!record) return;
