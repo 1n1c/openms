@@ -459,7 +459,7 @@ export class LocalHits {
       this.recoil(view, rolls[0].amount, record.hitFacing ?? 1);
     }
     for (let line = 0; line < rolls.length; line++) {
-      this.playSound(view, rolls[line].amount, record);
+      this.playSound(view, rolls[line].amount, record, line);
       this.playHitEffect(view, record, forceSpawn, line);
     }
   }
@@ -499,7 +499,7 @@ export class LocalHits {
     const queue = this.pending.get(targetId);
     if (queue?.length) {
       for (const entry of queue) {
-        if (entry.record === record) entry.hitEffectPlayed = true;
+        if (entry.record === record && entry.line === line) entry.hitEffectPlayed = true;
       }
     }
     const weaponType = this.avatarCombat()?.weaponType;
@@ -529,17 +529,22 @@ export class LocalHits {
     combatPresentation.onHitEffect(hitX, hitY, facing, variant);
   }
 
-  playSound(view, amount, record) {
+  playSound(view, amount, record, line = 0) {
     if (amount > 0) {
-      // Mark ALL pending entries from this record for this targetId. One present()
-      // call = one local sound regardless of how many damage lines the skill has.
-      // takePrediction splices entries one at a time by line+skillId, so EVERY entry
-      // matching this record must have soundPlayed=true to avoid N audio replays from
-      // N incoming authoritative impact events.
+      // Mark ONLY the entry matching this specific damage line — NOT all
+      // entries for this record. Multi-hit skills (Magic Claw: 2 lines,
+      // all-heal: ~8 lines) push one pending entry per line in resolve().
+      // Each entry must stay soundPlayed=false until its own playSound()
+      // runs, so consumeImpact → takePrediction can return honest per-line
+      // flags for each incoming authoritative impact. Marking every entry
+      // here caused lines[1..N] to be reported as "already played" even
+      // though their sound never fired locally.
       const queue = this.pending.get(view.entity.id);
       if (queue?.length) {
         for (const entry of queue) {
-          if (entry.record === record) entry.soundPlayed = true;
+          if (entry.record === record && entry.line === line) {
+            entry.soundPlayed = true;
+          }
         }
       }
       this.combat.owner.audio?.onMobHit?.(
