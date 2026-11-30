@@ -1144,12 +1144,6 @@ export class OnlineUI {
   impactAudio(event) {
     const consumed = this.localCombat.consumeImpact(event);
     const skipAuthority = consumed?.soundPlayed ?? false;
-    // Server snapshot often removes dead mob entities BEFORE pushing the lethal
-    // combat.impact — entities.find() returns null for just-killed mobs. Fallback
-    // chain for outgoing mob damage: entities → scene.views → _mobHitCache (written
-    // by scene-events.damage while the view is still live, before snapshot replace
-    // wipes both views and entities). Incoming (mob-attack/contact/fall) skips the
-    // chain — target is a player who still lives or is ourselves.
     const incomingCause = event.cause === "mob-attack" || event.cause === "contact" || event.cause === "fall";
     let target = this.entities.find((entry) => entry.id === event.targetId);
     if (!target && !incomingCause && event.damage > 0) {
@@ -1161,12 +1155,7 @@ export class OnlineUI {
       }
     }
     if (target?.kind === "mob" && event.damage > 0) {
-      if (skipAuthority) return; // client already played onMobHit locally
-      // Server delivers all damage lines of a multi-hit projectile skill (Magic Claw
-      // has 2 lines) in the same event loop tick — gapFromPrev ≈ 3ms. Two overlapped
-      // AudioBufferSourceNodes playing the same PCM buffer sound like one louder
-      // hit, not two distinct "pop-pop". Stagger each line by line*120ms so human
-      // ears (≈20ms JND) can resolve them as separate hits.
+      if (skipAuthority) return;
       const mob = {
         ...event.position,
         templateId: target.templateId,
@@ -1175,20 +1164,18 @@ export class OnlineUI {
       const lineIndex = event.line ?? 0;
       const delayMs = lineIndex * 120;
       const playImpact = () => {
+        // Every damage line — including lethal ones — must fire onMobHit for
+        // the skill's hit confirmation sound. Death sound is added on top,
+        // deduplicated on targetId within a 500ms window so multi-hit killing
+        // blows only play it once regardless of stagger delay.
+        const now = performance.now();
+        this.audio.onMobHit(mob, event.damage, this.scene.presentation);
         if (event.lethal) {
-          // Death sound must fire exactly ONCE per mob. When a multi-hit
-          // projectile skill lands two damage lines in the same tick and the
-          // first already killed the mob, both server impacts carry lethal=true.
-          // Dedupe on targetId within a 500ms window so only the first death
-          // sound plays — regardless of stagger delay or duplicate impacts.
-          const now = performance.now();
           const lastDeathAt = this._mobDeathPlayed?.get(event.targetId) ?? 0;
           if (now - lastDeathAt < 500) return;
           this._mobDeathPlayed ??= new Map();
           this._mobDeathPlayed.set(event.targetId, now);
           this.audio.onMobDeath(mob, this.scene.presentation);
-        } else {
-          this.audio.onMobHit(mob, event.damage, this.scene.presentation);
         }
       };
       if (delayMs > 0) setTimeout(playImpact, delayMs);
