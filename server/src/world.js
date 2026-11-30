@@ -537,6 +537,14 @@ export class OnlineWorld {
       this.moveActorIsolated(actor);
     }
     advanceCombat(this, field);
+    // Mob killed this tick? Their die1 action must reach client before stepDeadMob
+    // flips visible=false (which happens within 1-2 ticks for short die1 durations).
+    // Without this, publishEntities (every 3 ticks) can miss the die1 window and
+    // client sees mob vanish without any hit effect, sound, or death animation.
+    let mobKilled = false;
+    for (const mob of field.mobs) {
+      if (mob._justDied) { mob._justDied = false; mobKilled = true; }
+    }
     advanceDrops(this, field);
     advanceReactors(this, field, PROTOCOL.TICK_MS);
     advanceNpcs(this, field);
@@ -553,7 +561,7 @@ export class OnlineWorld {
         combat: combatMotionOwner(actor),
         diverts: takeMotionDiverts(actor, field),
       });
-      if (field.tick % 3 === 0) this.publishEntities(actor);
+      if (field.tick % 3 === 0 || mobKilled) this.publishEntities(actor);
       this.automaticPortal(actor);
       this.checkpoint(actor);
     }

@@ -1142,15 +1142,6 @@ export class OnlineUI {
     return this.transport.reportContact(mobId, damage);
   }
   impactAudio(event) {
-    // consumeImpact returns true when a local prediction (LocalHits for outgoing,
-    // LocalIncoming for incoming) already rendered feedback. When true → skip the
-    // authoritative replay to avoid double-sound. When false → the authoritative
-    // impact becomes the fallback source of audio.
-    // Previously `skipAuthority = isOutgoing || consumed` but LocalHits.select() can
-    // miss the mob at input time (render-layer pose vs authoritative pose race) →
-    // resolved.length=0 → no local sound → server sound also skipped → silent hit.
-    // The `isOutgoing` guard was always wrong — consumeImpact already answers the
-    // right question: did the client already render this?
     const consumed = this.localCombat.consumeImpact(event);
     const skipAuthority = consumed?.soundPlayed ?? false;
     // Server snapshot often removes dead mob entities BEFORE pushing the lethal

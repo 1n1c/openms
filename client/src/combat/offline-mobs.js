@@ -1450,6 +1450,7 @@ export function damageMob(mob, amount, facing, attack = null) {
     mob.state = "dying";
     mob.deaths++;
     mob.respawnMs = 0;
+    mob._justDied = true;  // ← server tickField uses this to force-publish entities
     setMobAction(mob, "die1");
     mob.body.active = false;
     mob.sweptBody.active = false;
