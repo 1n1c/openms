@@ -1153,7 +1153,22 @@ export class OnlineUI {
     // right question: did the client already render this?
     const consumed = this.localCombat.consumeImpact(event);
     const skipAuthority = consumed?.soundPlayed ?? false;
-    const target = this.entities.find((entry) => entry.id === event.targetId);
+    // Server snapshot often removes dead mob entities BEFORE pushing the lethal
+    // combat.impact — entities.find() returns null for just-killed mobs. Fallback
+    // chain for outgoing mob damage: entities → scene.views → _mobHitCache (written
+    // by scene-events.damage while the view is still live, before snapshot replace
+    // wipes both views and entities). Incoming (mob-attack/contact/fall) skips the
+    // chain — target is a player who still lives or is ourselves.
+    const incomingCause = event.cause === "mob-attack" || event.cause === "contact" || event.cause === "fall";
+    let target = this.entities.find((entry) => entry.id === event.targetId);
+    if (!target && !incomingCause && event.damage > 0) {
+      const view = this.scene?.views?.get(event.targetId);
+      if (view?.entity?.kind === "mob") target = view.entity;
+      else {
+        const cached = this.scene?.events?._mobHitCache?.get(event.targetId);
+        if (cached) target = cached;
+      }
+    }
     if (target?.kind === "mob" && event.damage > 0) {
       if (skipAuthority) return; // client already played onMobHit locally
       // Server delivers all damage lines of a multi-hit projectile skill (Magic Claw

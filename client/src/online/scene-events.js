@@ -227,6 +227,13 @@ export class SceneEvents {
       if (view) {
         this.reserveNumber();
         const target = this.target(view);
+        // Cache mob templateId on SceneEvents so ui.js impactAudio can still
+        // find it after snapshot replace removes both view and entity before the
+        // lethal combat.impact event arrives. Audio needs templateId to pick SFX.
+        if (target?.kind === "mob") {
+          this._mobHitCache ??= new Map();
+          this._mobHitCache.set(event.targetId, target);
+        }
         if (event.skillId > 0) {
           this.combat.onSkillDamageLine(target, event.damage, {
             line: event.line ?? 0,
@@ -245,6 +252,30 @@ export class SceneEvents {
         if (!consumed.hitEffectPlayed) {
           const lineIndex = event.line ?? 0;
           const sparkDelayMs = lineIndex * 120; // align visual with ui.js sound stagger
+          const spawnSpark = () => this.spawnHitEffectForSkill(event);
+          if (sparkDelayMs > 0) setTimeout(spawnSpark, sparkDelayMs);
+          else spawnSpark();
+        }
+      } else {
+        // View already gone — snapshot race killed the mob before this impact
+        // arrived. Try to show damage numbers from cached target, and always
+        // fall back to event.position for hit.img spark.
+        const cachedTarget = this._mobHitCache?.get(event.targetId);
+        if (cachedTarget) {
+          this.reserveNumber();
+          if (event.skillId > 0) {
+            this.combat.onSkillDamageLine(cachedTarget, event.damage, {
+              line: event.line ?? 0,
+              critical: event.critical,
+              skillId: event.skillId,
+            });
+          } else {
+            this.combat.onMobHit(cachedTarget, event.damage, event.critical);
+          }
+        }
+        if (!consumed.hitEffectPlayed && event.position) {
+          const lineIndex = event.line ?? 0;
+          const sparkDelayMs = lineIndex * 120;
           const spawnSpark = () => this.spawnHitEffectForSkill(event);
           if (sparkDelayMs > 0) setTimeout(spawnSpark, sparkDelayMs);
           else spawnSpark();
