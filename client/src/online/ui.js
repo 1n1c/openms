@@ -1159,7 +1159,9 @@ export class OnlineUI {
       const mob = {
         ...event.position,
         templateId: target.templateId,
-        alive: !event.lethal,
+        alive: true,  // onMobHit has a !alive guard — every damage line (including
+                     // lethal) must play the hit confirmation sound. Death sound
+                     // is added separately by onMobDeath which has no alive guard.
       };
       const lineIndex = event.line ?? 0;
       const delayMs = lineIndex * 120;
