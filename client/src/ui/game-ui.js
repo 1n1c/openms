@@ -70,6 +70,7 @@ import {
   loadWindowTabs,
   saveWindowTabs,
 } from "./ui-window-positions.js";
+import { attachTouchGestures } from "../input/touch-gesture.js";
 
 const INVITATION_WINDOWS = new Set(["TradeInvitation", "SocialInvitation"]);
 // These controllers borrow a field/NPC; character windows and their drafts do not.
@@ -265,6 +266,9 @@ export class GameUI {
     this.bindingClickHandler = this.captureBindingClick.bind(this);
     this.bindingMouseHandler = this.onBindingMouseDown.bind(this);
     this.doubleClickHandler = this.onDoubleClick.bind(this);
+    this.touchDoubleTapHandler = this.onTouchDoubleTap.bind(this);
+    this.touchLongPressHandler = this.onTouchLongPress.bind(this);
+    this.touchLongPressEndHandler = this.onTouchLongPressEnd.bind(this);
     window.addEventListener("keydown", this.keyHandler, true);
     window.addEventListener("keyup", this.keyUpHandler, true);
     window.addEventListener("keydown", this.gameplayKeyHandler);
@@ -286,6 +290,89 @@ export class GameUI {
       true,
     );
     document.addEventListener("visibilitychange", this.releaseHandler);
+    // Touch gesture detector — emits custom events for doubletap / longpress
+    // that the handlers above can route to inventoryItemDoubleClick / tooltip.
+    this.touchGestures = attachTouchGestures(window);
+    this.host.addEventListener("touch-gesture:doubletap", this.touchDoubleTapHandler, true);
+    this.host.addEventListener("touch-gesture:longpress", this.touchLongPressHandler, true);
+    this.host.addEventListener("touch-gesture:longpressend", this.touchLongPressEndHandler, true);
+  }
+
+  // --- Touch gesture routing -------------------------------------------------
+
+  /**
+   * Touch double-tap → synthesize native dblclick on the interactive element.
+   * Native handlers registered via ui-surface.hit() for inventory/skill/
+   * quickslot items (which fire hooks.inventoryItemDoubleClick / useSkill)
+   * run automatically — no need to duplicate routing logic here.
+   */
+  onTouchDoubleTap(event) {
+    const { target, clientX, clientY } = event.detail ?? {};
+    if (!target) return;
+    const interactive = this.#findInteractive(target);
+    if (!interactive) return;
+    // Synthetic dblclick — matches what a mouse double-click produces and
+    // triggers ui-surface's registered dblclick handler for that element.
+    interactive.dispatchEvent(
+      new MouseEvent("dblclick", {
+        bubbles: true,
+        cancelable: true,
+        detail: 2,
+        clientX,
+        clientY,
+        button: 0,
+        view: globalThis,
+      }),
+    );
+  }
+
+  /**
+   * Touch long-press → synthesize pointerenter on the interactive element so
+   * ui-surface's existing pointerenter→showTooltip handler runs. pointerenter
+   * does NOT bubble, so we must dispatch directly on the element.
+   */
+  onTouchLongPress(event) {
+    const { target, clientX, clientY } = event.detail ?? {};
+    if (!target) return;
+    const interactive = this.#findInteractive(target);
+    if (!interactive) return;
+    this._longPressTipTarget = interactive;
+    interactive.dispatchEvent(
+      new PointerEvent("pointerenter", {
+        pointerType: "touch",
+        pointerId: 9999,
+        clientX,
+        clientY,
+        bubbles: false,
+        cancelable: true,
+      }),
+    );
+  }
+
+  /** Lift after long-press → synthesize pointerleave to hide the tooltip. */
+  onTouchLongPressEnd(event) {
+    const el = this._longPressTipTarget;
+    this._longPressTipTarget = null;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    el.dispatchEvent(
+      new PointerEvent("pointerleave", {
+        pointerType: "touch",
+        pointerId: 9999,
+        clientX: event.detail?.clientX ?? rect.right,
+        clientY: event.detail?.clientY ?? rect.bottom,
+        bubbles: false,
+        cancelable: true,
+      }),
+    );
+  }
+
+  /** Walk up the DOM from any descendant to the top-level ui-surface button. */
+  #findInteractive(target) {
+    if (!target?.closest) return target;
+    return target.closest(
+      "button[data-item-uid], button[data-skill-id], button[data-quickslot-key], [data-inventory-type], button",
+    );
   }
 
   validateIndex(index) {
@@ -2148,6 +2235,19 @@ export class GameUI {
     if (event?.type !== "pointerup") this.pressedControl?.cancelPointer();
     this.chat?.endResize();
     this.finishBindingDrag(event);
+    // Touch / pen: lifting the finger after a drag implicitly drops the carried
+    // item at the release point. Mouse keeps the "two-click" contract (carry on
+    // first left-down, drop-or-use on second left-down) because native mouseup
+    // does not auto-drop — mouse handlers further down the callstack rely on
+    // pointerId remaining present so the second left-down can disambiguate
+    // drop-vs-use via MouseEvent.detail.
+    if (
+      event?.type === "pointerup" &&
+      event.pointerType !== "mouse" &&
+      this.bindingDrag
+    ) {
+      this.dropBinding(event);
+    }
     this.releaseCursor(event);
   }
 
@@ -2236,7 +2336,11 @@ export class GameUI {
       pressed: true,
     };
     this.cursor?.drag(source, path, binding);
-    this.hideTooltip();
+    // Touch / pen users can't hover, so we leave the tooltip alive after a
+    // carry begins — pointerenter/leave on targets during the drag will update
+    // it naturally as the finger moves over different items. Mouse keeps the
+    // old behaviour (hide on carry) because its hover contract still works.
+    if (event.pointerType === "mouse") this.hideTooltip();
   }
 
   /** 009e37c2 clears carry before dispatch, including rejected destinations. */

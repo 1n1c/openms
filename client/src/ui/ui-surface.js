@@ -638,7 +638,14 @@ class UIControl {
     this.cancelClick = false;
     this.panel.owner.pressedControl = this;
     this.pointerId = event.pointerId;
-    this.element.setPointerCapture(event.pointerId);
+    // Touch / pen: intentionally skip setPointerCapture. Native touch
+    // pointerenter/pointerleave rely on the browser's implicit hit-test as
+    // the finger moves across elements; capturing the pointer kills that and
+    // breaks drag-over-hover tooltip. Mouse keeps capture because it has an
+    // explicit cursor the browser already manages.
+    if (event.pointerType === "mouse") {
+      this.element.setPointerCapture(event.pointerId);
+    }
   }
 
   cancelOffTargetClick(event) {

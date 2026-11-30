@@ -645,3 +645,140 @@
   font: inherit;
   padding: 5px 8px;
 }
+
+/* Touch virtual joystick — opaque on pointer-coarse devices only. */
+.vj-root {
+  position: absolute;
+  z-index: 40;
+  pointer-events: auto;
+  touch-action: none;
+  /* The root's center sits on the tap point; children use left:-50%, top:-50%
+     so their top-left anchors cancel out back to the root center. */
+}
+.vj-ring,
+.vj-knob {
+  position: absolute;
+  left: -50%;
+  top: -50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  opacity: 0.25;
+  box-sizing: border-box;
+  /* Slight drop-shadow keeps them legible over busy artwork at 25% opacity. */
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.4);
+}
+.vj-ring {
+  width: 96px;
+  height: 96px;
+  /* Thicker visible ring; inner diameter ~82px, well above the knob. */
+  border: 7px solid #ffffff;
+  background: transparent;
+}
+.vj-knob {
+  width: 40px;
+  height: 40px;
+  background: #ffffff;
+  border: none;
+}
+/* Hide on fine-pointer (mouse) devices so dragging the canvas stays normal. */
+@media (pointer: fine), (pointer: none) {
+  .vj-root {
+    display: none;
+  }
+}
+
+/* --- Virtual pad (buttons + lock toggle) --- */
+.vb-root {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  pointer-events: none; /* children opt in */
+  touch-action: none;
+}
+.vb-btn,
+.vb-lock-toggle {
+  pointer-events: auto;
+  touch-action: none;
+}
+.vb-btn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+  background: #000000;
+  color: #ffffff;
+  font:
+    bold 14px/1 system-ui,
+    sans-serif;
+  cursor: default;
+  /* box-sizing keeps border inside the 50/44px sizes */
+  box-sizing: border-box;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+  /* pointer feedback */
+  transition: transform 80ms ease-out;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.vb-btn:active {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+/* Locked mode: all buttons + toggle at 25% opacity */
+.vb-root[data-mode="locked"] .vb-btn,
+.vb-root[data-mode="locked"] .vb-lock-toggle {
+  opacity: 0.25;
+}
+
+/* Config mode (unlocked): buttons at 50%, toggle stays 25% — user's rule */
+.vb-root[data-mode="config"] .vb-btn {
+  opacity: 0.5;
+}
+.vb-root[data-mode="config"] .vb-lock-toggle {
+  opacity: 0.25;
+}
+/* Give the lock toggle a visual "armed" look when active/unlocked */
+.vb-lock-toggle-on {
+  border-color: #ffd54a;
+}
+
+/* Lock toggle — small pill in top-right corner */
+.vb-lock-toggle {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 44px;
+  height: 28px;
+  border-radius: 14px;
+  border: 2px solid #ffffff;
+  background: #1a1a1a;
+  color: #ffffff;
+  font: bold 10px/1 system-ui, sans-serif;
+  cursor: default;
+  z-index: 42;
+  opacity: 0.25;
+  box-sizing: border-box;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.vb-lock-toggle::before {
+  content: "🔒"; /* lock */
+}
+.vb-lock-toggle-on::before {
+  content: "🔓"; /* unlock */
+}
+
+/* Toggle-state visual: pickup button shows filled background when ON */
+.vb-btn.vb-btn-on {
+  background: #3d8f3d; /* subtle green */
+}
+
+/* Hide entire virtual pad on fine-pointer (mouse) devices */
+@media (pointer: fine), (pointer: none) {
+  .vb-root {
+    display: none;
+  }
+}

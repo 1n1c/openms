@@ -15,6 +15,8 @@ import {
 import { createSimulation, snapshotSimulation } from "../physics/simulation.js";
 import { createPlayerInput } from "../input/player-input.js";
 import { createPlayerActions } from "../input/player-actions.js";
+import { createVirtualJoystick } from "../input/virtual-joystick.js";
+import { createVirtualButtons } from "../input/virtual-buttons.js";
 import { createDebugOverlay } from "../development/debug-overlay.js";
 import { HitboxInspector } from "../development/hitbox-inspector.js";
 import { OnlineTransport } from "./transport.js";
@@ -61,6 +63,8 @@ let ui = null;
 let login = null;
 let inspection = null;
 let input = null;
+let joystick = null;
+let virtualPad = null;
 let boundBindings = null;
 let actions = null;
 let overlay = null;
@@ -198,6 +202,11 @@ function releaseField() {
   prediction.clear();
   input?.setBindings(null);
   boundBindings = null;
+  // Unmount touch virtual controls so the login / selection surface stays clean.
+  joystick?.destroy();
+  joystick = null;
+  virtualPad?.destroy();
+  virtualPad = null;
   ui?.ui.setScene(null);
   ui?.audio.setScene(null);
 }
@@ -300,6 +309,12 @@ async function install(snapshot, signal = controller.signal) {
     resize();
     app.canvas.focus();
     regionDownloads?.select(snapshot.field.mapId);
+    // Mount touch virtual controls only when the player is inside a live world.
+    // Login / selection surfaces intentionally stay clean of joystick + buttons.
+    if (!joystick) {
+      joystick = createVirtualJoystick(viewport, input);
+      virtualPad = createVirtualButtons(viewport, input, () => boundBindings);
+    }
   } finally {
     if (token === generation) {
       installing = false;
@@ -761,6 +776,8 @@ async function shutdown() {
   observer?.disconnect();
   transport.close();
   input?.destroy();
+  joystick?.destroy();
+  virtualPad?.destroy();
   inspection?.destroy();
   login?.destroy();
   current?.destroy();
